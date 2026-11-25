@@ -59,8 +59,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh     # danach eine neue Shell öf
 uv --version
 ```
 
-- **Python:** Das Projekt braucht 3.13 (`.python-version`). Trixie bringt 3.13 schon mit; unter
-  Bookworm (3.11) lädt `uv` die Version in §4 selbst.
+- **Python:** Das Paket läuft mit 3.12 bis 3.15, entwickelt wird mit 3.13 (`.python-version`).
+  Trixie bringt 3.13 schon mit; unter Bookworm (3.11) lädt `uv` die Version in §4 selbst.
 - **Optional, für §6 und §8:** `sudo apt install stress-ng valgrind`.
 
 ## 3. Quellcode und MVS-SDK

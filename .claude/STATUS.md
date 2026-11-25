@@ -1,16 +1,18 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-11-18 · Branch `main` · HEAD `174eaa6` (gepusht). `VERSION` = 2.3.0
-(uncommittet).
-Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`,
-letzte Version für Python 3.12). Auf GitHub zeigt `v2.2.1` noch auf `2785fbc`, bis der Nutzer
-ihn mit `git push -f origin v2.2.1` nachzieht. `v2.3.0` folgt mit dem Versions-Commit.
-**Nächster Schritt:** Version 2.3.0 (oberster Eintrag unten) committen und taggen; das macht der
-Nutzer. Die Geschwindigkeitsmessung (`Examples/MeasureSaveTime.py`) nimmt der
+**Stand:** 2026-11-25 · Branch `main` · HEAD `7d1e089` (gepusht, Tag `v2.3.0`). `VERSION` =
+2.2.2 (uncommittet).
+Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`, auch
+auf GitHub). **`v2.3.0` (`7d1e089`, nur Python 3.13) ist verworfen**: Der Nutzer löscht den Tag
+lokal und auf GitHub. Die Nummer 2.3.0 wird nicht wieder vergeben; die nächste Minor-Version ist
+2.4.0.
+**Nächster Schritt:** Version 2.2.2 (oberster Eintrag unten) committen und taggen, `v2.3.0`
+löschen; das macht der Nutzer. Die Geschwindigkeitsmessung (`Examples/MeasureSaveTime.py`) nimmt der
 Nutzer später wieder auf; offen sind dort lange Läufe über die Dirty-Grenze und der Pi 5.
 Offen bleiben §11.2 Punkt 2 (PyCapsule-Hook), die Review-Befunde in §11.3 und die acht Befunde
 der Bewertung [FableEval.md](FableEval.md).
-**Letzte Arbeitsschritte:** Version 2.3.0 für Python 3.13. Davor Python 3.12 → 3.13, dazu die
+**Letzte Arbeitsschritte:** 2.2.2 mit Python 3.12–3.15 und `uv run py_versions`, 2.3.0
+verworfen. Davor Version 2.3.0 für Python 3.13. Davor Python 3.12 → 3.13, dazu die
 Altlasten vom Verschieben des Messskripts nach `Examples/`. Davor 2.2.1: `start(write_stats=True)`, Schreibstatistik in der
 Sidecar, Messskript. Davor 2.2.0: `wait_for_image()` und `set_image_callback()`, dazu die zwei
 Wartefehler behoben. Davor die Bewertung des Pakets in `FableEval.md` (nur Dokument). Davor der
@@ -27,9 +29,68 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und §11 lesen.
 
 ## Umgesetzte Pläne (neueste zuerst)
 
-### Version 2.3.0 (Python 3.13), 2.2.1 bleibt die letzte 3.12-Version — 2026-11-18
+### Version 2.2.2: Python 3.12–3.15 mit Testlauf je Version, 2.3.0 verworfen — 2026-11-25
 
 **Implementiert:** ja · **Committet:** nein (Befehle hat der Nutzer bekommen)
+
+- **Plan:** `~/.claude/plans/vast-fluttering-crayon.md`, freigegeben 2026-11-25.
+- **Anlass:** Der Nutzer will statt zweier fest gepinnter Versionen (2.2.1: 3.12, 2.3.0: 3.13)
+  eine Spanne ab 3.12, vorerst bis zum aktuellen 3.15, damit es nicht zu viele Testläufe werden.
+  Version 2.2.2; 2.3.0 wird verworfen.
+- **Spanne:**
+  - `requires-python = ">=3.12,<3.16"` in `pyproject.toml` und `tools/devtasks/pyproject.toml`.
+    Die Pfadquelle muss die Spanne abdecken, sonst scheitert `uv lock`.
+  - Das Ruff-Ziel ist die Untergrenze 3.12; `CMakeLists.txt:56` nutzt `find_package(Python 3.12 …)`.
+  - Entwickelt wird weiter mit 3.13 (`.python-version`, `CMakePresets.json` unverändert).
+  - `uv.lock`: numpy 2.5.1 → 2.5.5, weil 2.5.1 keine Wheels für 3.15 hat (erst ab 2.5.2). Der Rest
+    ist unverändert; pybind11 3.0.4 baut auch unter 3.15. Der Lock teilt sich nicht nach Versionen.
+- **`uv run py_versions`** (`tools/devtasks/src/uc2_devtasks/__init__.py`):
+  - Die Versionen kommen aus `requires-python` (`_supported_versions`, `_project_versions`).
+  - Führende `3.N`-Argumente wählen Versionen aus (`_split_versions`), der Rest geht an pytest.
+  - Je Version eine venv `build/venv-py<v>` (`_py_tests_under`, Ablauf in §4).
+  - Alle Versionen laufen durch; danach eine Zusammenfassung, Exit-Code ≠ 0 bei einem Fehlschlag.
+  - Ein eigener Hinweis bei fehlendem Interpreter war überflüssig, uv nennt
+    `uv python install 3.N` selbst.
+  - 10 neue Tests in `tests/test_devtasks.py`.
+- **Gefunden durch den Lauf unter 3.14:** Zwei Tests in `tests/test_hik.py` verglichen den
+  SDK-Pfad über `_hik.__file__` mit `/proc/<pid>/maps`.
+  - Die venv des Fedora-Pythons (`platlibdir = lib64`) importiert über den Symlink `lib64 → lib`.
+    Der Kernel zeigt aufgelöste Pfade.
+  - Der Vergleich nutzt jetzt `root.resolve()`. Das ist ein Fehler im Test; das Paket lädt das
+    SDK richtig.
+- **Fedora-uv:** `/etc/uv/uv.toml` setzt `python-downloads = "manual"` und
+  `python-preference = "system"`.
+  - 3.15.2 habe ich mit `uv python install 3.15` installiert; das war im Plan als Download
+    vorgesehen.
+  - 3.14 kommt aus `/usr/bin/python3.14`, 3.12, 3.13 und 3.15 sind uv-verwaltet.
+- **Version:**
+  - `VERSION` 2.2.2, Schnittstellen-Doku 2.2.2.
+  - CHANGELOG: `[2.3.0]` entfernt; `[2.2.2] - 2026-11-25` mit dem Hinweis, dass 2.3.0
+    zurückgezogen ist und die Nummer nicht wieder vergeben wird.
+  - README (Voraussetzungen, Befehle, Absatz zu `py_versions` und zu den Interpretern,
+    Release-Schritt 3) und ARM-Checkliste §2.
+- **Verifiziert (x86, ohne angeschlossene Kamera):**
+  - `uv run all_tests` (3.13): C++ 156/156, Python 300 passed / 26 skipped.
+  - `uv run py_versions`: 3.12.13, 3.13.13, 3.14.10, 3.15.2, je 300 passed / 26 skipped.
+    In jeder venv meldet das Paket 2.2.2, numpy 2.5.5, `_hik.cpython-31x`.
+  - `uvx ruff check python/ tests/ tools/ Examples/`: sauber.
+  - **Ungeklärt:** Im ersten vollständigen Lauf brauchte 3.12 543 s statt ~40 s, alles grün,
+    ohne Warnung. Ein zweiter Lauf (`uv run py_versions 3.12 --durations=12`) brauchte 39,9 s;
+    der langsamste Test war das Debug-Fenster mit 5 s. Taucht das wieder auf, mit `--durations`
+    nachsehen.
+  - **Nicht geprüft:** Hardware-Tests (keine Kamera), Pi 5 / aarch64 (nur Wheels geprüft),
+    free-threaded Builds (nicht unterstützt).
+- **Befehle für den Nutzer:**
+  - Commit: `git add -u`, `git commit`.
+  - Tags: `git tag -d v2.3.0`, `git push origin --delete v2.3.0`,
+    `git tag -a v2.2.2 -m "uc2_cam_py 2.2.2"`.
+  - Push: `git push origin main v2.2.2`.
+  - In anderen Klonen `git tag -d v2.3.0`.
+
+### Version 2.3.0 (Python 3.13), 2.2.1 bleibt die letzte 3.12-Version — 2026-11-18
+
+**Implementiert:** ja · **Committet:** ja (`7d1e089`, Tag `v2.3.0`, gepusht) · **Verworfen**
+am 2026-11-25 und durch 2.2.2 ersetzt (Eintrag darüber)
 
 - **Plan:** `~/.claude/plans/vast-fluttering-crayon.md`, freigegeben 2026-11-18.
 - **Anlass:** Der Nutzer will den Wechsel auf 3.13 unter einer eigenen Version führen: 2.3.0.
@@ -1159,7 +1220,10 @@ Examples/HikStandalone.cpp ─→ CaptureApp ─→ MvsCamera   (Diagnose; auch 
 - Alles muss unter `-Wall -Wextra` warnungsfrei übersetzen. Das ist der Normalzustand,
   kein Ziel.
 - Fehler werden als `bool`-Rückgabe mit Out-Parametern gemeldet, nicht über Exceptions.
-- **Python:** 3.13 (seit 2026-11-17, vorher 3.12); Syntax wie bisher (`X | None`, `list[...]`, `Self`), keine `typing.Optional`/`List`.
+- **Python:** Das Paket läuft mit 3.12–3.15 (`requires-python = ">=3.12,<3.16"`, seit 2.2.2;
+  davor 2.2.1 nur 3.12). Entwickelt wird mit 3.13 (`.python-version`). Die Syntax bleibt auf 3.12,
+  das ist das Ruff-Ziel (Untergrenze): `X | None`, `list[...]`, `Self`, keine `typing.Optional`/`List`.
+  Vor einem Release laufen die Python-Tests mit `uv run py_versions` unter allen vier Versionen.
   `uvx ruff check python/ tests/` muss sauber sein; Regeln in `pyproject.toml` `[tool.ruff]`.
 
 ---
@@ -1190,7 +1254,15 @@ uv run main                       # Kamera wählen, Live-Bild im Debugfenster (=
 uv run py_tests [pytest-Args]     # 316 Tests, ~60 s (Hardware überspringt sich ohne Kamera)
 uv run c_tests [ctest-Args]       # build/debug ggf. konfigurieren, bauen, ctest --preset debug
 uv run all_tests                  # beides; beide laufen immer, Exit-Code ≠ 0 bei einem Fehlschlag
+uv run py_versions [3.N …] [pytest-Args]   # pytest unter 3.12 … 3.15, je eine venv in build/venv-py<v>
 ```
+
+`py_versions` liest die Versionen aus `requires-python` (Form `>=3.A,<3.B`). Je Version:
+`uv sync --locked --inexact --no-install-project` in die eigene venv
+(`UV_PROJECT_ENVIRONMENT`), dann `uv pip install -e . --no-build-isolation` (gesperrtes pybind11,
+Baum `build/cp3xx-…`), dann pytest. Das RPM-uv von Fedora hat `python-downloads = "manual"` und
+`python-preference = "system"`. Deshalb kommt 3.14 aus `/usr/bin/python3.14` (Fedora,
+`platlibdir = lib64`), 3.12, 3.13 und 3.15 sind uv-verwaltet (`uv python install 3.N`).
 
 `c_tests` baut mit der CMake aus `build/debug/CMakeCache.txt` (`CMAKE_COMMAND`, heute
 `/usr/bin/cmake` 4.3), nicht mit der aus der venv (4.4), die unter `uv run` zuerst im PATH steht.

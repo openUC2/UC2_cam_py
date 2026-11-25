@@ -171,9 +171,11 @@ sequenceDiagram
   cameras and the network settings for GigE — HikRobot's scripts for that land in
   `External/hik/MVS/scripts/`.
 - A C++17 compiler, CMake ≥ 3.25, Ninja.
-- For the Python package: [uv](https://docs.astral.sh/uv/) and Python 3.13 (since 2.3.0;
-  2.2.1 is the last version for Python 3.12; uv installs it automatically from
-  `.python-version`). Runtime dependencies, installed with
+- For the Python package: [uv](https://docs.astral.sh/uv/) and Python 3.12 to 3.15
+  (`requires-python = ">=3.12,<3.16"`, each version tested with `uv run py_versions`).
+  Development uses 3.13, which uv installs automatically from `.python-version`.
+  Free-threaded builds (`3.13t` and later) are not supported: CPython turns the GIL back on
+  when it imports the module. Runtime dependencies, installed with
   the package: numpy, and tifffile for the OME-TIFF export.
 - **For the preview window:** the X11 development headers. If they are missing:
 
@@ -214,9 +216,10 @@ uv run main                                    # pick a camera, live view (= pyt
 uv run py_tests                                # pytest; extra arguments go to pytest
 uv run c_tests                                 # build + CTest of the debug preset; arguments go to ctest
 uv run all_tests                               # c_tests, then py_tests
+uv run py_versions                             # pytest under Python 3.12 ... 3.15, one env each in build/
 ```
 
-`main`, `py_tests`, `c_tests` and `all_tests` come from the dev-only helper package
+`main`, `py_tests`, `c_tests`, `all_tests` and `py_versions` come from the dev-only helper package
 `tools/devtasks` (installed with the `dev` group, not part of the `uc2_cam_py` wheel).
 
 After C++ changes reinstall the package (Python imports a *copy* of the module):
@@ -393,7 +396,19 @@ uv run py_tests                   # all pytest tests (hardware/display skip them
 uv run py_tests -m "not hardware" # everything that needs no camera
 uv run py_tests -m hardware       # the same checks on a real camera
 UC2_DISPLAY_SECONDS=30 uv run py_tests -m display   # live view in the debug window, longer
+uv run py_versions                # pytest under every Python of requires-python (3.12 ... 3.15)
+uv run py_versions 3.15 -m "not hardware"   # leading 3.N pick versions, the rest goes to pytest
 ```
+
+`py_versions` sets up one environment per Python version in `build/venv-py<version>` from
+`uv.lock` and builds the extension into it, the first time from scratch. Every version runs,
+even after one has failed; the exit code is != 0 if one did. The C++ tests do not depend on
+the Python version, so they stay in `c_tests`.
+
+The interpreters come from uv: a system Python if there is one, else one that
+`uv python install 3.N` installed. Whether uv downloads a missing one by itself depends on its
+setting `python-downloads`. The RPM-packaged uv of Fedora sets it to `manual` (and prefers
+system Pythons); uv then stops and names the `uv python install` that is needed.
 
 **C++** (Catch2 via CTest — every preset builds the tests):
 
@@ -439,7 +454,8 @@ A build picks up a changed `VERSION` by itself (CMake re-configures, uv rebuilds
 
 1. Set the new number in `VERSION`.
 2. Add a section to [`CHANGELOG.md`](CHANGELOG.md) (move the "Unreleased" entries there).
-3. `uv pip install -e . --no-build-isolation`, then `uv run all_tests`.
+3. `uv pip install -e . --no-build-isolation`, then `uv run all_tests` and
+   `uv run py_versions`.
 4. Commit, then tag the commit: `git tag -a vX.Y.Z -m "uc2_cam_py X.Y.Z"`.
 
 ## Debugging the C++ code from VS Code

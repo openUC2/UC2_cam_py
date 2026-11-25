@@ -4,14 +4,25 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (see "Versioning" in the README).
 
-## [2.3.0] - 2026-11-18
+## [2.2.2] - 2026-11-25
+
+2.2.2 replaces 2.3.0 (2026-11-18), which allowed Python 3.13 only and is withdrawn. The number
+2.3.0 is not used again; the next minor version is 2.4.0.
 
 ### Changed
 
-- **Python 3.13** instead of 3.12: `requires-python = "==3.13.*"` (also `.python-version`, the
-  developer tools and the CMake presets). An application that embeds the package needs Python
-  3.13 now. The dependencies are unchanged (numpy 2.5.1, tifffile, pybind11 3.0.4). 2.2.1 is
-  the last version for Python 3.12.
+- **Python 3.12 to 3.15**: `requires-python = ">=3.12,<3.16"`; 2.2.1 allowed 3.12 only. Each of
+  the four versions is tested (`uv run py_versions`). Free-threaded builds (`3.13t` and later)
+  are not supported: CPython turns the GIL back on when it imports the module, with a warning.
+  Development uses Python 3.13 (`.python-version`).
+- The lock file has numpy 2.5.5 instead of 2.5.1, which has no wheels for Python 3.15. The
+  requirements of the package are unchanged.
+
+### Added
+
+- Developer command `uv run py_versions`: runs pytest under every Python version that
+  `requires-python` allows, each in an environment of its own under `build/` set up from
+  `uv.lock`. Leading `3.N` arguments pick versions, the rest goes to pytest.
 
 ## [2.2.1] - 2026-11-14
 

@@ -5,13 +5,15 @@
 #   uv run py_tests    pytest; extra arguments go to pytest   (uv run py_tests -m hardware)
 #   uv run c_tests     build + CTest of the debug preset; extra arguments go to ctest
 #   uv run all_tests   c_tests, then py_tests
+#   uv run py_versions pytest under every Python version requires-python allows, one
+#                      environment each in build/venv-py<version>  (uv run py_versions 3.15 -k wait)
 #   uv run fetch_mvs   extract the HikRobot SDK from External/hik/*.zip into External/hik/MVS
 
 [project]
 name = "uc2-cam-py-devtasks"
 version = "0.1.0"
-description = "Developer commands (uv run main | py_tests | c_tests | all_tests) for uc2_cam_py."
-requires-python = "==3.13.*"
+description = "Developer commands (uv run main | py_tests | c_tests | all_tests | py_versions) for uc2_cam_py."
+requires-python = ">=3.12,<3.16"
 dependencies = []
 
 [project.scripts]
@@ -19,6 +21,7 @@ main = "uc2_cam_py.__main__:main"
 py_tests = "uc2_devtasks:py_tests"
 c_tests = "uc2_devtasks:c_tests"
 all_tests = "uc2_devtasks:all_tests"
+py_versions = "uc2_devtasks:py_versions"
 fetch_mvs = "uc2_devtasks.mvs:main"
 
 [build-system]

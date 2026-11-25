@@ -98,7 +98,9 @@ def test_the_sdk_comes_from_the_package_not_from_an_installation() -> None:
     with open("/proc/self/maps") as maps:
         files = {line.split()[-1] for line in maps if "/" in line}
     assert not [f for f in files if f.startswith("/opt/MVS")]
-    assert any(f.startswith(str(root)) for f in files)
+    # The kernel lists the files with symlinks resolved: a venv of Fedora's Python imports the
+    # package through lib64/, a symlink to lib/.
+    assert any(f.startswith(str(root.resolve())) for f in files)
     assert os.environ["ALLUSERSPROFILE"].endswith("uc2_cam_py")    # GenICam cache not in /opt/MVS
 
 
@@ -119,7 +121,7 @@ def test_the_camera_process_loads_the_sdk_of_the_package_too(tmp_path) -> None:
         with open(f"/proc/{cam.process_id}/environ", "rb") as env:
             environ = env.read().split(b"\0")
     assert not [f for f in files if f.startswith("/opt/MVS")]
-    assert any(f.startswith(str(root)) for f in files)
+    assert any(f.startswith(str(root.resolve())) for f in files)    # symlinks resolved, see above
     assert any(e.startswith(b"ALLUSERSPROFILE=") and e.endswith(b"uc2_cam_py") for e in environ)
 
 
