@@ -1,18 +1,20 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-11-25 · Branch `main` · HEAD `7d1e089` (gepusht, Tag `v2.3.0`). `VERSION` =
-2.2.2 (uncommittet).
-Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`, auch
-auf GitHub). **`v2.3.0` (`7d1e089`, nur Python 3.13) ist verworfen**: Der Nutzer löscht den Tag
-lokal und auf GitHub. Die Nummer 2.3.0 wird nicht wieder vergeben; die nächste Minor-Version ist
-2.4.0.
-**Nächster Schritt:** Version 2.2.2 (oberster Eintrag unten) committen und taggen, `v2.3.0`
-löschen; das macht der Nutzer. Die Geschwindigkeitsmessung (`Examples/MeasureSaveTime.py`) nimmt der
+**Stand:** 2026-11-26 · Branch `main` · HEAD `390c860` (gepusht, Tag `v2.2.2`). `VERSION` =
+2.2.2. Uncommittet: `Examples/v4l2_raw_frames.py` mit README, CHANGELOG `[Unreleased]`,
+`.gitignore` und diesem Eintrag.
+Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
+`v2.2.2` (`390c860`). **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird
+nicht wieder vergeben; die nächste Minor-Version ist 2.4.0.
+**Nächster Schritt:** Teil B des V4L2-Plans (oberster Eintrag unten), also die Integration
+der USB-Webcam als Vendor „V4L2“. Er wartet auf die ausdrückliche Freigabe des Nutzers. Die
+Geschwindigkeitsmessung (`Examples/MeasureSaveTime.py`) nimmt der
 Nutzer später wieder auf; offen sind dort lange Läufe über die Dirty-Grenze und der Pi 5.
 Offen bleiben §11.2 Punkt 2 (PyCapsule-Hook), die Review-Befunde in §11.3 und die acht Befunde
 der Bewertung [FableEval.md](FableEval.md).
-**Letzte Arbeitsschritte:** 2.2.2 mit Python 3.12–3.15 und `uv run py_versions`, 2.3.0
-verworfen. Davor Version 2.3.0 für Python 3.13. Davor Python 3.12 → 3.13, dazu die
+**Letzte Arbeitsschritte:** USB-Kamera an `/dev/video5` untersucht, `Examples/v4l2_raw_frames.py`
+geschrieben und den V4L2-Vendor geplant. Davor 2.2.2 mit Python 3.12–3.15 und
+`uv run py_versions`, 2.3.0 verworfen. Davor Version 2.3.0 für Python 3.13. Davor Python 3.12 → 3.13, dazu die
 Altlasten vom Verschieben des Messskripts nach `Examples/`. Davor 2.2.1: `start(write_stats=True)`, Schreibstatistik in der
 Sidecar, Messskript. Davor 2.2.0: `wait_for_image()` und `set_image_callback()`, dazu die zwei
 Wartefehler behoben. Davor die Bewertung des Pakets in `FableEval.md` (nur Dokument). Davor der
@@ -29,9 +31,56 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und §11 lesen.
 
 ## Umgesetzte Pläne (neueste zuerst)
 
+### USB-Kamera an /dev/video5: Hilfsskript für Rohbilder (Teil A), Plan für den Vendor „V4L2“ (Teil B) — 2026-11-26
+
+**Implementiert:** Teil A ja, Teil B nein (nur Plan) · **Committet:** nein
+
+- **Plan:** `~/.claude/plans/vast-fluttering-crayon.md`, freigegeben 2026-11-26 für Teil A.
+  **Teil B setze ich erst nach ausdrücklicher Freigabe um**, gern stufenweise: B1 Kamera,
+  Aufzählung, Python-Vendor; B2 Regler-API.
+- **Entscheidungen des Nutzers für Teil B:**
+  - Die Bilder bleiben roh: YUYV als `(H, W, 2)` uint8, im Aufnahmepfad wird nichts umgerechnet.
+  - Gain kommt über eine eigene Regler-API (`controls()`, `set_control()`) in Geräteeinheiten,
+    nicht über `gain_db`.
+- **Befund zur Kamera:**
+  - „USB Camera3“, USB `0bda:5858`, `uvcvideo`, an USB 3 mit 5 Gbit/s, Seriennummer
+    `200901010001`. Stabil erreichbar über
+    `/dev/v4l/by-id/usb-Generic_USB_Camera3_200901010001-video-index0`.
+  - `video6` ist der UVC-Metadatenknoten.
+  - YUYV in 9 Größen bis 1920×1080, jeweils 60 und 30 Bilder/s; dazu MJPG.
+  - Regler siehe Plan. Gain 0–128 ohne Einheit; Belichtung 50–10000 in 100 µs.
+  - 1080p60 läuft lückenlos mit 16,4–16,9 ms Abstand. Die Zeitstempel sind monoton und
+    markieren den Belichtungsbeginn.
+  - **Das erste Bild trägt `V4L2_BUF_FLAG_ERROR`.** Mit Belichtungsautomatik sind die ersten
+    etwa 0,5–1 s schwarz (Y = 16) oder weiß (Y = 235).
+  - `v4l2-ctl` ist hier nicht installiert. Zugriff hat der Nutzer per ACL, nicht über die
+    Gruppe `video`.
+- **Teil A, `Examples/v4l2_raw_frames.py`** (ohne Tests, wie gewünscht):
+  - Spricht V4L2 direkt über `fcntl.ioctl` und `ctypes`. Die Strukturgrößen passen zum Kernel
+    (Format 208, Buffer 88, RequestBuffers 20 Byte auf LP64).
+  - Standard: `/dev/video5`, YUYV 1920×1080 mit der höchsten Bildrate, 10 Bilder, 60 verworfen,
+    Ziel `./Examples/V4L2Frames`.
+  - Ausgabe: `frame_NNN.<fourcc>` unverändert, `frames.json` und mit `--tiff` zusätzlich
+    `frames.tif`.
+  - **Abweichung vom Plan:** Der Plan nannte `luma.tif`. Die Datei heißt `frames.tif`, weil sie bei
+    RGB- und Bayer-Formaten das Bild selbst enthält, nicht die Helligkeit.
+  - Ersetzt die Dateien eines früheren Laufs, aber nur die eigenen Namen.
+  - `.gitignore`: `Examples/V4L2Frames/`.
+- **Verifiziert an `/dev/video5`:**
+  - `--list` zeigt die Werte des Befunds.
+  - Standardlauf mit `--tiff`: 10 × 4 147 200 Byte, Sequenzen 62–71 lückenlos, 1 Bild mit
+    Fehler-Flag verworfen, Y-Mittel etwa 135, Abstand 16,9 ms. `frames.tif` hat (10, 1080, 1920)
+    uint8 und ist gleich dem Y-Kanal der Rohdaten.
+  - 640×480 mit 100 Bildern: ohne Verlust, Abstand 16,7 ms.
+  - Fehlerfälle enden mit Exit-Code 1 und klarer Meldung: MJPG, `video6`, unbekannte Größe,
+    fehlendes Gerät, nicht angebotene Bildrate.
+  - `uvx ruff check Examples/` ist sauber.
+  - Nicht geprüft: Pi (`EACCES`, `ENOSPC` und `EBUSY` sind nur im Code abgefangen) und andere
+    Formate als YUYV.
+
 ### Version 2.2.2: Python 3.12–3.15 mit Testlauf je Version, 2.3.0 verworfen — 2026-11-25
 
-**Implementiert:** ja · **Committet:** nein (Befehle hat der Nutzer bekommen)
+**Implementiert:** ja · **Committet:** ja (`390c860`, Tag `v2.2.2`; `v2.3.0` vom Nutzer gelöscht)
 
 - **Plan:** `~/.claude/plans/vast-fluttering-crayon.md`, freigegeben 2026-11-25.
 - **Anlass:** Der Nutzer will statt zweier fest gepinnter Versionen (2.2.1: 3.12, 2.3.0: 3.13)

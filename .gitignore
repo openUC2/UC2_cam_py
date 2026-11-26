@@ -43,3 +43,5 @@ External/hik/*
 # Recordings, and the sample data of Examples/MeasureSaveTime.py (default target)
 *.uc2rb
 Examples/SampleData.json
+# Raw frames of Examples/v4l2_raw_frames.py (default target)
+Examples/V4L2Frames/

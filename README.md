@@ -52,7 +52,8 @@ UC2_cam_py/
 │   ├── RingBuffExample.cpp   #   ring-buffer walkthrough with simulated frames
 │   ├── export_recordings.py  #   Python: export recordings as OME-TIFF and read them back
 │   ├── newest_image.py       #   Python: the newest image by polling, waiting or callback
-│   └── MeasureSaveTime.py    #   Python: disk write time and readout time per image (HikRobot camera)
+│   ├── MeasureSaveTime.py    #   Python: disk write time and readout time per image (HikRobot camera)
+│   └── v4l2_raw_frames.py    #   Python: raw frames of a V4L2 camera (USB webcam), without the package
 ├── bindings/
 │   └── hik_py.cpp            # pybind11 module (_hik), low level
 ├── python/uc2_cam_py/        # the Python package
@@ -285,6 +286,20 @@ How long writing each image to disk takes, and reading it out, is measured by
 ```bash
 uv run python Examples/MeasureSaveTime.py             # 100 images to ./Examples/SampleData.uc2rb
 uv run python Examples/MeasureSaveTime.py --help      # images, buffer size, target, debug window
+```
+
+Raw frames of a V4L2 camera (a USB webcam, also on a Raspberry Pi) are saved by
+`Examples/v4l2_raw_frames.py`. It talks to V4L2 directly (ioctl + mmap, no `v4l2-ctl` or
+OpenCV) and is not part of the package's camera interface, which has no V4L2 vendor yet.
+Each frame is written unchanged (e.g. YUYV, two bytes per pixel), with `frames.json` for
+format and timestamps. The first `--skip` frames (default 60) are thrown away, because a
+camera regulating its exposure delivers black or white frames for about a second after
+the start:
+
+```bash
+uv run python Examples/v4l2_raw_frames.py --list      # formats, sizes, frame rates, controls of /dev/video5
+uv run python Examples/v4l2_raw_frames.py             # 10 frames YUYV 1920x1080 to ./Examples/V4L2Frames
+uv run python Examples/v4l2_raw_frames.py --device /dev/v4l/by-id/... --size 640x480 --frames 100 --tiff
 ```
 
 Live view without extra dependencies — `debug_window=True` is the only way to open a

@@ -4,6 +4,15 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (see "Versioning" in the README).
 
+## [Unreleased]
+
+### Added
+
+- `Examples/v4l2_raw_frames.py`: saves raw frames of a V4L2 camera (USB webcam, also on a
+  Raspberry Pi) exactly as it delivers them, with `frames.json` for format, sequence numbers and
+  timestamps; `--list` shows formats, sizes, frame rates and controls. It talks to V4L2 directly
+  and is not part of the camera interface (no V4L2 vendor yet).
+
 ## [2.2.2] - 2026-11-25
 
 2.2.2 replaces 2.3.0 (2026-11-18), which allowed Python 3.13 only and is withdrawn. The number
