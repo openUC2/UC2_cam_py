@@ -219,6 +219,38 @@ uv run py_tests -m "not hardware"
   Prozessen auf ARM.
 - **Sonst:** die Ausgabe der fehlgeschlagenen Tests sichern.
 
+### 7.1 NEON-Pfad von `ImgData.to_rgba`
+
+`to_rgba()` rechnet auf aarch64 mit NEON-Intrinsics (`core/src/ImageConvert_neon.cpp`). Auf x86
+ist diese Datei nur übersetzt worden, nie gelaufen. Hier läuft sie zum ersten Mal.
+
+```bash
+uv run python -c "from uc2_cam_py import _hik; print(_hik.convert_kernels())"
+./build/debug/core/tests/hikcam_core_tests "[convert]"
+uv run pytest tests/test_to_rgba.py -q
+uv run python - <<'EOF'
+import time, numpy as np
+from uc2_cam_py import _hik
+src = np.random.default_rng(0).integers(0, 65536, (1200, 1920, 1), dtype=np.uint16)
+for k in ("auto", "scalar"):
+    for w, h in ((1920, 1200), (960, 600)):
+        _hik.to_rgba(src, "channels", (0, 0, 0), w, h, 0.0, 65535.0, False, k)
+        t = time.perf_counter()
+        for _ in range(50):   # each result is dropped at once, so its memory is reused
+            _hik.to_rgba(src, "channels", (0, 0, 0), w, h, 0.0, 65535.0, False, k)
+        print(k, w, f"{(time.perf_counter() - t) / 50 * 1e3:.2f} ms")
+EOF
+```
+
+- **Erwartet:**
+  - Die erste Zeile gibt `neon` aus.
+  - `[convert]` besteht vollständig, und die beiden `[convert][simd]`-Fälle melden **kein**
+    „SKIPPED“. Sie vergleichen jeden NEON-Kernel Bit für Bit mit dem skalaren.
+  - Die Zeiten von `auto` liegen deutlich unter denen von `scalar`. Auf x86 (Ryzen 9 5900HX) waren
+    es 0,77 ms gegen 2,18 ms in voller Größe und 0,52 ms gegen 0,87 ms bei halber Breite.
+- **Sonst:** Eine Abweichung NEON gegen skalar nennt der Test mit Länge, Versatz und Kernel. Diese
+  Ausgabe sichern.
+
 ## 8. Sanitizer
 
 **ASan** läuft mit dem Standard-Kernel:
@@ -379,6 +411,7 @@ Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich STAT
 | 6 | dasselbe unter Last | | |
 | 6 | Gegenprobe `v2.1.0` | | |
 | 7 | `py_tests -m "not hardware"` | | |
+| 7.1 | `to_rgba` mit NEON: `[convert]`, Zeiten `auto`/`scalar` | | |
 | 8 | ASan | | |
 | 8 | TSan (mit `kernel8.img`) | | |
 | 9 | Hardware-Tests (Python, C++) | | |

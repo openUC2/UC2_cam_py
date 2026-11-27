@@ -29,7 +29,8 @@ set(HIK_TEST_SOURCES
     test_ringbuffer_mt.cpp
     test_ringbuffer_shm.cpp
     test_camipc.cpp
-    test_worker.cpp)
+    test_worker.cpp
+    test_image_convert.cpp)
 
 # Tests of the code that talks to the MVS SDK: only in a build with it.
 if(HIK_HAVE_MVS)
@@ -49,6 +50,9 @@ add_executable(hikcam_core_tests ${HIK_TEST_SOURCES})
 target_link_libraries(hikcam_core_tests PRIVATE
     ${HIK_CAM_CORE_TARGET_NAME}
     Catch2::Catch2WithMain)
+# test_image_convert.cpp tests the kernel sets of convertToRgba() one by one
+# (ImageConvertKernels.h, internal to the library).
+target_include_directories(hikcam_core_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 
 # test_worker.cpp starts the real camera process, and a stand-in that reports
 # the wrong software version (fake_worker.cpp).

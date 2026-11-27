@@ -88,7 +88,34 @@ class ImageHandle:
     def nbytes(self) -> int: ...
     @property
     def address(self) -> int: ...
+    @property
+    def comment(self) -> str:
+        """Comment of the frame's session: JSON with the camera settings (``pixel_format``, ...)."""
     def still_valid(self) -> bool: ...
+
+# --- Display conversion ----------------------------------------------------------
+
+def to_rgba(
+    src: np.ndarray,
+    layout: str,
+    channel_map: tuple[int, int, int],
+    out_width: int,
+    out_height: int,
+    lo: float,
+    hi: float,
+    auto_range: bool,
+    kernels: str = "auto",
+) -> np.ndarray:
+    """(out_height, out_width, 4) uint8 RGBA image of the C-contiguous (H, W, C) uint8/uint16 `src`.
+
+    Runs without the GIL. layout: ``"channels"`` or ``"bayer_rg|gr|gb|bg"``; channel_map:
+    source channel shown as R, G, B (-1 = black); lo/hi are mapped to 0/255 unless
+    auto_range; kernels="scalar" forces the scalar kernels (tests, timing). Use
+    :meth:`uc2_cam_py.ImgData.to_rgba`. Raises TypeError (dtype) or ValueError.
+    """
+
+def convert_kernels() -> str:
+    """Kernel set of :func:`to_rgba` on this machine: ``"sse4.1"``, ``"neon"`` or ``"scalar"``."""
 
 # --- Cameras -----------------------------------------------------------------
 

@@ -8,6 +8,15 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 
 ### Added
 
+- `ImgData.to_rgba(scale_width=None, *, value_range=None, channels=None, pixel_format=None)`:
+  a new `uint8 (H', W', 4)` RGBA image for display, optionally scaled to a width. Scaling is area
+  averaging (any factor, enlarging too). The value range follows the pixel format of the session
+  (e.g. 0..4095 for Mono12) or is given, or `"auto"`. Bayer formats are demosaiced bilinearly,
+  BGR8 is swapped. Any channel count works, and `channels` picks what is shown. The conversion
+  runs in C++ without the GIL (`core/src/ImageConvert*.cpp`): SSE4.1 kernels on x86-64, NEON
+  kernels on aarch64, and a scalar fallback with bit-identical results. 1920 x 1200 Mono16 takes
+  0.8 ms (x86-64). Interface spec §7.11.
+- `ImageHandle.comment`, `_hik.to_rgba()` and `_hik.convert_kernels()` in the low-level module.
 - `Examples/v4l2_raw_frames.py`: saves raw frames of a V4L2 camera (USB webcam, also on a
   Raspberry Pi) exactly as it delivers them, with `frames.json` for format, sequence numbers and
   timestamps; `--list` shows formats, sizes, frame rates and controls. It talks to V4L2 directly

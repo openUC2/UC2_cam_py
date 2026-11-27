@@ -220,6 +220,7 @@ Both are public `@dataclass`es (`from uc2_cam_py import ImgData, ImgMetaData`).
 | Method | Description |
 |---|---|
 | `is_valid() -> bool` | *Addition.* `False` if the camera has overwritten the slot since it was read (see [§7.4](#74-zero-copy-access-and-validity)). Always `True` for user-constructed objects. |
+| `to_rgba(scale_width=None, *, value_range=None, channels=None, pixel_format=None) -> numpy.ndarray` | *Addition.* New `uint8 (H', W', 4)` RGBA image for display, optionally scaled to `scale_width` pixels (area averaging). Details: [§7.11](#711-display-images-imgdatato_rgba). |
 
 ### `ImgMetaData` (frozen)
 
@@ -473,6 +474,40 @@ cam.start()
 cam.set_image_callback(None)
 ```
 
+### 7.11 Display images: `ImgData.to_rgba`
+
+`img.to_rgba(scale_width)` turns an image into an 8-bit RGBA array for a screen (Qt, a web page,
+matplotlib). It reads the ring slot once and writes a new, writable, C-contiguous array of shape
+`(H', W', 4)` - R, G, B and alpha 255. No other copy is made. The work runs in C++ without the GIL,
+with SSE4.1 on x86-64 and NEON on aarch64 (a scalar fallback gives bit-identical results). For a
+1920 x 1200 Mono16 image it takes about 0.8 ms in full size and 0.5 ms at half the width
+(x86-64, Ryzen 9 5900HX). In the default overwrite mode, check `is_valid()` afterwards, as after any
+processing of `data`.
+
+| Argument | Meaning |
+|---|---|
+| `scale_width` | Target width, `1 .. 8 * W`. The height keeps the aspect ratio (rounded, at least 1). `None` or `W`: no scaling. |
+| `value_range` | `(lo, hi)`: lo → 0, hi → 255, clamped outside. `"auto"`: minimum..maximum of the converted image (a flat image becomes black). `None`: the full range of the pixel format, e.g. 0..4095 for Mono12. |
+| `channels` | `k`: grey from channel k. `(r, g, b)`: source channel for R, G, B, `None` = black. `None`: by the format (BGR8 is swapped), otherwise grey from channel 0 for 1 or 2 channels (YUYV: the luma) and channels 0, 1, 2 for 3 or more. |
+| `pixel_format` | E.g. `"Mono12"`, `"BayerRG8"`, `"BGR8"`. `None`: the format of the session the image comes from (the `pixel_format` in the session comment). An `ImgData` built by hand has none; then dtype and channel count decide. An unknown name is logged once as a WARNING and ignored. |
+
+- **Scaling is area averaging** (as OpenCV `INTER_AREA`): a target pixel is the mean of the source
+  area it covers, partly covered pixels by their share. It works for every factor, averages the
+  noise and does not alias. Enlarging repeats pixels; a target pixel on the border between two
+  source pixels mixes them.
+- **Bayer formats** are demosaiced bilinearly (borders mirrored), then scaled.
+- **Any channel count** is accepted (`C >= 1`); `channels` picks what is shown.
+- **Errors:** `TypeError` for data other than uint8/uint16 or wrong argument types, `ValueError`
+  for values out of range, a pixel format that does not fit the data, or a Bayer image smaller than
+  2 x 2.
+
+```python
+img = cam.get_last_image()
+rgba = img.to_rgba(960)                          # 960 x 600 for a 1920 x 1200 sensor
+rgba = img.to_rgba(value_range="auto")           # contrast stretched, full size
+rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
+```
+
 ## 8. Vendors
 
 ### HikRobot (`HikRobotCamera`, MVS SDK)
@@ -618,6 +653,7 @@ camera first).
 **Additions:**
 - `close()` and the context manager,
 - `ImgData.sequence`, `ImgData.slot`, `ImgData.is_valid()`,
+- `ImgData.to_rgba()` (8-bit RGBA display image, optionally scaled, §7.11),
 - `ImgMetaData.dtype`, `ImgMetaData.wall_time_ns()`,
 - `can_set_roi`, `model`, `pixel_format`, `image_size`, `recording_file`,
 - `vendor_options`, `list_devices`, `list_cameras` / `CameraInfo`, `debug_window`,

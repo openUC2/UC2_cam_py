@@ -1,19 +1,23 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-11-26 · Branch `main` · HEAD `390c860` (gepusht, Tag `v2.2.2`). `VERSION` =
-2.2.2. Uncommittet: `Examples/v4l2_raw_frames.py` mit README, CHANGELOG `[Unreleased]`,
-`.gitignore` und diesem Eintrag.
+**Stand:** 2026-11-27 · Branch `main` · HEAD `0eeb9b9` (= `origin/main`; V4L2-Hilfsskript
+committet). `VERSION` = 2.2.2. Uncommittet: `ImgData.to_rgba()` (oberster Eintrag) mit den neuen
+Dateien `core/include/ImageConvert.h`, `core/src/ImageConvert*`, `core/tests/test_image_convert.cpp`,
+`tests/test_to_rgba.py`, dazu Änderungen an Bindings, `_hik.pyi`, `data.py`, CMake, Doku, CHANGELOG,
+`currentPlan.md` und diesem Dokument.
 Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
 `v2.2.2` (`390c860`). **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird
 nicht wieder vergeben; die nächste Minor-Version ist 2.4.0.
-**Nächster Schritt:** Teil B des V4L2-Plans (oberster Eintrag unten), also die Integration
-der USB-Webcam als Vendor „V4L2“. Er wartet auf die ausdrückliche Freigabe des Nutzers. Die
+**Nächster Schritt:** `to_rgba` vom Nutzer prüfen und committen lassen; der NEON-Pfad läuft erst
+auf dem Pi 5 (ARM-Checkliste §7.1). Danach Teil B des V4L2-Plans (zweiter Eintrag unten), also die
+Integration der USB-Webcam als Vendor „V4L2“. Er wartet auf die ausdrückliche Freigabe des Nutzers. Die
 Geschwindigkeitsmessung (`Examples/MeasureSaveTime.py`) nimmt der
 Nutzer später wieder auf; offen sind dort lange Läufe über die Dirty-Grenze und der Pi 5.
 Offen bleiben §11.2 Punkt 2 (PyCapsule-Hook), die Review-Befunde in §11.3 und die acht Befunde
 der Bewertung [FableEval.md](FableEval.md).
-**Letzte Arbeitsschritte:** USB-Kamera an `/dev/video5` untersucht, `Examples/v4l2_raw_frames.py`
-geschrieben und den V4L2-Vendor geplant. Davor 2.2.2 mit Python 3.12–3.15 und
+**Letzte Arbeitsschritte:** `ImgData.to_rgba()` mit SIMD-Kernels (SSE4.1/NEON) umgesetzt. Davor
+USB-Kamera an `/dev/video5` untersucht, `Examples/v4l2_raw_frames.py` geschrieben und den
+V4L2-Vendor geplant. Davor 2.2.2 mit Python 3.12–3.15 und
 `uv run py_versions`, 2.3.0 verworfen. Davor Version 2.3.0 für Python 3.13. Davor Python 3.12 → 3.13, dazu die
 Altlasten vom Verschieben des Messskripts nach `Examples/`. Davor 2.2.1: `start(write_stats=True)`, Schreibstatistik in der
 Sidecar, Messskript. Davor 2.2.0: `wait_for_image()` und `set_image_callback()`, dazu die zwei
@@ -30,6 +34,80 @@ Dauerinformation (Aufbau, Konventionen, Fallstricke, Buildbefehle), §5–§13 d
 Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und §11 lesen.
 
 ## Umgesetzte Pläne (neueste zuerst)
+
+### `ImgData.to_rgba(scale_width)`: RGBA-Anzeigebild in C++ mit SSE4.1- und NEON-Kernels — 2026-11-27
+
+**Implementiert:** ja (NEON nur übersetzt, nicht ausgeführt) · **Committet:** nein
+
+- **Plan:** [currentPlan.md](currentPlan.md), freigegeben 2026-11-27.
+- **Entscheidungen des Nutzers:**
+  - Bittiefe: fester Bereich nach dem Format, optional `value_range=(lo, hi)` oder `"auto"`.
+  - Größe: Flächenmittelung.
+  - Bayer: Demosaicing zu Farbe.
+  - Kanäle: beliebig viele (C ≥ 1) über eine Kanalzuordnung.
+  - SIMD: Intrinsics mit je einem Pfad für x86 und ARM.
+- **Ein Auto-Mode-Fehlalarm:** Das erste Anlegen einer Datei wies die Prüfung als „Unwanted“ ab.
+  Wahrscheinlich, weil die Freigabe nur im Plan-Dialog stand und `CLAUDE.md` eine „ausdrückliche
+  Freigabe“ verlangt. Nach einer getippten Freigabe lief alles durch.
+- **API:**
+  - `to_rgba(scale_width=None, *, value_range, channels, pixel_format)` gibt ein neues
+    `uint8 (H', W', 4)` zurück.
+  - Das Format kommt aus dem Session-Kommentar über das neue `ImageHandle.comment`
+    (`lru_cache`, `json.loads` einmal je Session).
+  - Ein unbekanntes Format wird einmal je Name als WARNING geloggt und dann ignoriert.
+  - `MAX_UPSCALE = 8` (`data.py`).
+  - Spezifikation §7.11.
+- **C++:**
+  - `ImageConvert.h` (`RgbaJob`, `convertToRgba`, `convertKernelName`).
+  - Pipeline `ImageConvert.cpp`: float-Ebenen, Achsengewichte exakt ganzzahlig, 2-Zeilen-Cache,
+    Mosaik-Cache aus 4 Zeilen, zwei Durchläufe für `"auto"`.
+  - Kernel-Tabelle `ImageConvertKernels.h` mit den Element-Funktionen als Definition.
+  - Sätze `_scalar`, `_sse41` (Laufzeitprüfung `__builtin_cpu_supports`) und `_neon`.
+- **Abweichungen vom Plan, gleichwertig:**
+  - NEON `hsum2` nutzt `vld2q_f32` statt `vuzpq_f32`.
+  - Die Nachbarn beim NEON-Demosaicing werden per unausgerichtetem `vld1q_f32` geladen statt mit
+    `vextq_f32`.
+  - `"auto"` wertet ein Bild als flach, wenn `hi − lo ≤ 1e-5·max(|lo|,|hi|)`. Sonst würde ein
+    konstantes Bild nach Gewichten, die in float nicht genau 1 ergeben, auf Rauschen gestreckt.
+- **Verifiziert (x86-64, Ryzen 9 5900HX, GCC 16.2.1):**
+  - `ctest --preset debug`: 168/168 (4 Hardware übersprungen).
+  - `--preset asan`: 168/168, ohne Befund in den Kerneln. UBSan fand nur ein `memcmp(nullptr, …, 0)`
+    im Test; das ist behoben.
+  - `build/core`: 164, `build/core-nomvs`: 149.
+  - `[convert]`: 12 Fälle, 46 217 Prüfungen.
+  - `py_tests -m "not hardware"`: 374 bestanden.
+  - `ruff` sauber.
+  - **NEON:** `clang++ --target=aarch64-linux-gnu -ffreestanding -c` übersetzt sauber. Die Assembly
+    enthält `ld2/ld3/ld4`, `st4`, `bsl`, `fcvtzu`, `uqxtn` und **kein** `fmla`/`fmadd`.
+  - Hardware-Test mit HikRobot: übersprungen, keine Kamera angeschlossen.
+- **Zeiten** (1920×1200, Median über 50, Release `-O3`):
+
+  | Fall | SSE4.1 | skalar | Faktor |
+  |---|---|---|---|
+  | Mono16 1:1 | 0,77 ms | 2,18 ms | 2,8× |
+  | Mono16 → 960 | 0,52 ms | 0,87 ms | 1,7× |
+  | Mono16 → 480 | 0,40 ms | 0,49 ms | 1,2× |
+  | Mono16 → 700 | 0,90 ms | 1,09 ms | 1,2× |
+  | Mono16 1:1 `"auto"` | 0,99 ms | 3,08 ms | 3,1× |
+  | RGB8 1:1 | 1,95 ms | 6,54 ms | 3,3× |
+  | C = 5 1:1 (generisch) | 3,57 ms | 6,51 ms | 1,8× |
+  | BayerRG8 1:1 | 2,72 ms | 6,97 ms | 2,6× |
+  | BayerRG8 → 960 | 2,37 ms | 4,51 ms | 1,9× |
+
+  - Mono16 1:1 erreicht die Speicherbandbreite: `np.copy` von 9,2 MB braucht 0,87 ms.
+  - Beim Verkleinern ist der Gewinn klein. GCC vektorisiert die vertikale Summe auch im skalaren
+    Satz, und der Horizontalpass für krumme Faktoren ist in beiden Sätzen derselbe skalare Code.
+  - Zum Vergleich: das heutige `_preview.to_display` braucht 0,97 ms, liefert aber grau mit
+    nächstem Nachbarn.
+- **Beobachtung:** Wer viele Ergebnisse gleichzeitig hält, zahlt für jedes neue Array die
+  Seitenfehler frischen Speichers. 50 gehaltene Bilder brauchten 2,1 ms statt 0,8 ms je Bild. Ein
+  freigegebenes Ergebnis nutzt glibc beim nächsten Aufruf wieder.
+- **Offen:**
+  - NEON auf dem Pi 5 ausführen ([ARM_Checkliste §7.1](../Docs/ARM_Checkliste.md)).
+  - Optional ein `out=`-Parameter, der einen Puffer wiederverwendet (siehe Beobachtung).
+  - Laut Plan zurückgestellt: YUV422 zu Farbe (mit V4L2 Teil B), AVX2, SIMD für C = 4, SIMD für
+    krumme Horizontalfaktoren, ein Superpixel-Pfad für Bayer.
+  - Das Debug-Fenster könnte `to_rgba` nutzen.
 
 ### USB-Kamera an /dev/video5: Hilfsskript für Rohbilder (Teil A), Plan für den Vendor „V4L2“ (Teil B) — 2026-11-26
 
@@ -1216,7 +1294,8 @@ mit austauschbarer Senke. Python greift über pybind11 kopierfrei auf die Bilder
 
 ```
 core/include, core/src   C++-Core (namespace hik) — die eigentliche Logik; dazu RemoteCamera,
-                         CamWorker (Kamera-Prozess) und CamIpc (Protokoll)
+                         CamWorker (Kamera-Prozess) und CamIpc (Protokoll); ImageConvert*
+                         (RGBA-Anzeigebild für ImgData.to_rgba, Kernel skalar/SSE4.1/NEON)
 core/worker/             uc2_cam_worker: main() des Kamera-Prozesses (beide Konfigurationswege)
 bindings/hik_py.cpp      pybind11-Modul `_hik`
 python/uc2_cam_py/       Python-Paket: camera.py (Camera, create_camera), data.py (ImgData,
@@ -1291,6 +1370,7 @@ angegebenen Abschnitt:
 | **Der Speicherblock des Ring Buffers muss zeigerfrei, vtable-frei und POD bleiben** — darauf beruht, dass die Anwendung ihn aus dem Kamera-Prozess abbildet. `static_assert`s in `UC2_RingBuff.cpp` sichern das ab. Jede Layoutänderung erhöht `kLayoutVersion` (heute 2), sonst weist `attach()` sie nicht ab. | §7.1, Docs/RingBuff_REF.md §12 |
 | **Der Kamera-Code läuft standardmäßig in einem anderen Prozess.** Breakpoints in `CameraBase`/`HikCamera`/Ring-Producer/Writer trifft gdb unter `python -m uc2_cam_py` nicht mehr — `separate_process=False` (oder `defaults.SEPARATE_PROCESS = False`) bzw. `gdb -p <process_id>`. Ebenso läuft ein SDK-Absturz dort, nicht in Python. | README „Debugging“ |
 | **Jeder fd der Anwendung zum Kamera-Prozess muss CLOEXEC sein** (Socket, memfd, empfangene fds über `MSG_CMSG_CLOEXEC`). Erbt ein zweiter Kamera-Prozess das Socket-Ende des ersten, sieht der erste nie EOF, wenn die Anwendung stirbt. **Kein `PR_SET_PDEATHSIG`:** Es feuert, wenn der *Thread* endet, der gestartet hat — eine Kamera aus einem kurzlebigen Python-Thread würde sterben. Das Ende der Anwendung erkennt der Kamera-Prozess am Socket-EOF. | `RemoteCamera::spawn()`, `CamWorker.h` |
+| **Die SIMD-Kernel von `to_rgba` müssen bitgleich zum skalaren Code bleiben.** Gleiche float-Operationen in gleicher Reihenfolge, Wandlung durch Abschneiden, kein FMA (`-ffp-contract=off` für alle `ImageConvert*.cpp`, kein `vfmaq`); Reste über die Element-Funktionen aus `ImageConvertKernels.h`. `[convert][simd]` prüft es mit `memcmp`. **Kein STL in `ImageConvert_sse41.cpp`/`_neon.cpp`:** nur `-msse4.1` für diese eine Datei; eine dort übersetzte Inline-Funktion aus einem C++-Header könnte der Linker sonst für andere Dateien nehmen. | `core/src/ImageConvertKernels.h` |
 
 ---
 
@@ -1300,7 +1380,7 @@ Kurzbefehle (Entwickler-Paket `tools/devtasks`, nur in der `dev`-Gruppe, nicht i
 
 ```bash
 uv run main                       # Kamera wählen, Live-Bild im Debugfenster (= python -m uc2_cam_py)
-uv run py_tests [pytest-Args]     # 316 Tests, ~60 s (Hardware überspringt sich ohne Kamera)
+uv run py_tests [pytest-Args]     # 401 Tests, ~40 s (Hardware überspringt sich ohne Kamera)
 uv run c_tests [ctest-Args]       # build/debug ggf. konfigurieren, bauen, ctest --preset debug
 uv run all_tests                  # beides; beide laufen immer, Exit-Code ≠ 0 bei einem Fehlschlag
 uv run py_versions [3.N …] [pytest-Args]   # pytest unter 3.12 … 3.15, je eine venv in build/venv-py<v>
@@ -1323,15 +1403,15 @@ Es gibt zwei Konfigurationswege, und **beide müssen funktionsfähig bleiben**:
 # Vier Presets, je ein Baum build/<preset>: debug (Standard, mit Python-Modul),
 # profile (-O2 -g + Frame Pointer), asan (ASan+UBSan+LSan), tsan. Details: Docs/Tooling.md.
 cmake --preset debug && cmake --build --preset debug
-ctest --preset debug              # 156 Tests; ebenso --preset asan / tsan / profile
+ctest --preset debug              # 168 Tests; ebenso --preset asan / tsan / profile
 
 # Nur der Core, ohne Python-Modul und ohne Programme — schnellere Iteration auf der C++-Seite.
 # Sanitizer/Profiling hier per -DHIK_SANITIZERS="address;undefined"|thread bzw. -DHIK_PROFILING=ON.
 cmake -S core -B build/core -G Ninja -DHIK_BUILD_TESTS=ON
 cmake --build build/core -j8
-ctest --test-dir build/core       # 152 Tests (ohne [hardware])
+ctest --test-dir build/core       # 164 Tests (ohne [hardware])
 
-# Ohne MVS-SDK (wie ein frischer Checkout): nur Simulated, 137 Tests. HIK_MVS=AUTO|ON|OFF.
+# Ohne MVS-SDK (wie ein frischer Checkout): nur Simulated, 149 Tests. HIK_MVS=AUTO|ON|OFF.
 cmake -S core -B build/core-nomvs -G Ninja -DHIK_BUILD_TESTS=ON -DHIK_MVS=OFF
 
 # Analyse (valgrind, perf/hotspot, callgrind/kcachegrind, c2c): tools/analyze.sh, siehe Docs/Tooling.md.
@@ -1359,7 +1439,8 @@ Einzelne Catch2-Gruppen direkt aus der Testbinary:
 ```
 
 Tags: `[ring]` `[policy]` `[seqlock]` `[vtable]` `[stream]` `[mt]` `[time]` `[camera]`
-`[sim]` `[log]` `[pixel]` `[roi]` `[error]` `[options]` `[window]` `[sdk]` `[hardware]`.
+`[sim]` `[log]` `[pixel]` `[roi]` `[error]` `[options]` `[window]` `[sdk]` `[hardware]`
+`[convert]` (`to_rgba`-Umrechnung) `[simd]` (SIMD-Kernel bitgleich zum skalaren Code).
 
 pytest-Marker: `hardware` (echte Kamera, sonst übersprungen), `display` (Vorschaufenster,
 ohne DISPLAY/WAYLAND_DISPLAY übersprungen). Die Fixture `camera` in `tests/conftest.py` läuft

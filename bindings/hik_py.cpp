@@ -9,6 +9,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -17,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -24,6 +26,7 @@
 
 #include "CameraBase.h"
 #include "DeviceSummary.h"
+#include "ImageConvert.h"
 #include "ImageWindow.h"
 #include "RemoteCamera.h"
 #include "SimCamera.h"
@@ -130,6 +133,89 @@ py::array imageArray(py::object self)
     // The slot belongs to the ring (and to the .uc2rb stream): no writing into it.
     arr.attr("flags").attr("writeable") = false;
     return arr;
+}
+
+hik::ColorLayout colorLayoutByName(const std::string& name)
+{
+    if (name == "channels") { return hik::ColorLayout::Channels; }
+    if (name == "bayer_rg") { return hik::ColorLayout::BayerRG; }
+    if (name == "bayer_gr") { return hik::ColorLayout::BayerGR; }
+    if (name == "bayer_gb") { return hik::ColorLayout::BayerGB; }
+    if (name == "bayer_bg") { return hik::ColorLayout::BayerBG; }
+    throw std::invalid_argument("to_rgba: layout must be 'channels' or 'bayer_rg|gr|gb|bg'");
+}
+
+uint32_t dimension(py::ssize_t n, const char* what)
+{
+    if (n < 0 || static_cast<uint64_t>(n) > UINT32_MAX)
+    {
+        throw std::invalid_argument(std::string("to_rgba: ") + what + " is out of range");
+    }
+    return static_cast<uint32_t>(n);
+}
+
+/// The RGBA display image of @p src (H, W, C), see hik::convertToRgba(). The
+/// result is allocated first; the conversion itself runs without the GIL (the
+/// argument keeps @p src alive meanwhile).
+py::array_t<uint8_t> toRgba(const py::array& src, const std::string& layout,
+                            const std::array<int, 3>& channelMap, uint32_t outWidth, uint32_t outHeight,
+                            double lo, double hi, bool autoRange, const std::string& kernels)
+{
+    hik::RgbaJob job;
+    if (py::isinstance<py::array_t<uint8_t>>(src))
+    {
+        job.depth = hik::PixelDepth::UInt8;
+    }
+    else if (py::isinstance<py::array_t<uint16_t>>(src))
+    {
+        job.depth = hik::PixelDepth::UInt16;
+    }
+    else
+    {
+        throw py::type_error("to_rgba: src must be a uint8 or uint16 array (native byte order)");
+    }
+    if (src.ndim() != 3)
+    {
+        throw std::invalid_argument("to_rgba: src must have the shape (H, W, C)");
+    }
+    if ((src.flags() & py::array::c_style) == 0)
+    {
+        throw std::invalid_argument("to_rgba: src must be C-contiguous");
+    }
+    if (kernels != "auto" && kernels != "scalar")
+    {
+        throw std::invalid_argument("to_rgba: kernels must be 'auto' or 'scalar'");
+    }
+    job.src         = src.data();
+    job.height      = dimension(src.shape(0), "the height");
+    job.width       = dimension(src.shape(1), "the width");
+    job.channels    = dimension(src.shape(2), "the channel count");
+    job.layout      = colorLayoutByName(layout);
+    job.outWidth    = outWidth;
+    job.outHeight   = outHeight;
+    job.lo          = lo;
+    job.hi          = hi;
+    job.autoRange   = autoRange;
+    job.forceScalar = (kernels == "scalar");
+    for (int c = 0; c < 3; ++c)
+    {
+        job.channelMap[c] = channelMap[static_cast<size_t>(c)];
+    }
+
+    py::array_t<uint8_t> out({ static_cast<py::ssize_t>(outHeight), static_cast<py::ssize_t>(outWidth),
+                               static_cast<py::ssize_t>(4) });
+    uint8_t*    dst = out.mutable_data();
+    std::string error;
+    bool        ok  = false;
+    {
+        py::gil_scoped_release release;
+        ok = hik::convertToRgba(job, dst, &error);
+    }
+    if (!ok)
+    {
+        throw std::invalid_argument(error);
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -578,8 +664,26 @@ PYBIND11_MODULE(_hik, m)
         .def_property_readonly("address",
             [](const ImageRef& r) { return reinterpret_cast<std::uintptr_t>(r.img.handle.data()); },
             "int: Address of the slot payload (identical to the array's data pointer).")
+        .def_property_readonly("comment",
+            [](const ImageRef& r) {
+                const hik::UC2_SessionHeader& h = r.img.header;
+                return std::string(h.comment, strnlen(h.comment, sizeof(h.comment)));
+            },
+            "str: Comment of the session the frame belongs to (JSON with the camera settings).")
         .def("still_valid", [](const ImageRef& r) { return r.img.handle.stillValid(); },
             "bool: True if the producer has not recycled the slot since it was read.");
+
+    // --- Display conversion ---------------------------------------------------
+    m.def("to_rgba", &toRgba, py::arg("src"), py::arg("layout"), py::arg("channel_map"),
+          py::arg("out_width"), py::arg("out_height"), py::arg("lo"), py::arg("hi"),
+          py::arg("auto_range"), py::arg("kernels") = std::string("auto"),
+          "numpy.ndarray: (out_height, out_width, 4) uint8 RGBA image of the C-contiguous\n"
+          "(H, W, C) uint8/uint16 array `src` (hik::convertToRgba, without the GIL).\n"
+          "layout: 'channels' or 'bayer_rg|gr|gb|bg'; channel_map: source channel of R, G, B\n"
+          "(-1 = black); lo/hi: mapped to 0/255 unless auto_range; kernels='scalar' forces\n"
+          "the scalar kernels (tests, timing). ValueError for an invalid job.");
+    m.def("convert_kernels", [] { return std::string(hik::convertKernelName()); },
+          "str: Kernel set of to_rgba on this machine: 'sse4.1', 'neon' or 'scalar'.");
 
     // --- Cameras -------------------------------------------------------------
     py::class_<hik::CameraBase, std::shared_ptr<hik::CameraBase>> cameraBase(m, "CameraBase",

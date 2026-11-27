@@ -7,10 +7,20 @@ Both are plain ``@dataclass`` types, importable as
 
 from __future__ import annotations
 
+import functools
+import json
+import math
+import numbers
+import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
+
+from . import _hik, _logging
+
+#: :meth:`ImgData.to_rgba` enlarges by at most this factor (``scale_width <= MAX_UPSCALE * width``).
+MAX_UPSCALE = 8
 
 
 @dataclass(eq=False)
@@ -24,7 +34,8 @@ class ImgData:
     alive, also after the camera was closed. In the default overwrite mode the
     camera may recycle the slot while you are still reading it - call
     :meth:`is_valid` *after* processing to know whether what you read was
-    consistent. Use ``data.copy()`` to keep an image independently of the buffer.
+    consistent. Use ``data.copy()`` to keep an image independently of the buffer,
+    and :meth:`to_rgba` for an 8-bit RGBA display image (scaled if wanted).
 
     Timestamps are monotonic nanoseconds (``time.monotonic_ns()`` clock):
 
@@ -54,6 +65,94 @@ class ImgData:
         """
         return True if self._handle is None else bool(self._handle.still_valid())
 
+    def to_rgba(
+        self,
+        scale_width: int | None = None,
+        *,
+        value_range: tuple[float, float] | Literal["auto"] | None = None,
+        channels: int | tuple[int | None, int | None, int | None] | None = None,
+        pixel_format: str | None = None,
+    ) -> np.ndarray:
+        """Convert the image to 8-bit RGBA for display, optionally scaled to a width.
+
+        The conversion runs in C++ without the GIL (SSE4.1 on x86-64, NEON on
+        aarch64). It reads the ring slot once and writes a new array; no other
+        copy is made. In the default overwrite mode, call :meth:`is_valid`
+        afterwards, as after any processing of ``data``.
+
+        Scaling is area averaging: each target pixel is the mean of the source
+        area it covers, partly covered pixels by their share. This works for any
+        factor and averages noise instead of dropping pixels. Enlarging repeats
+        pixels; pixels on the border between two source pixels mix them. Bayer
+        images are demosaiced (bilinear) first.
+
+        Args:
+            scale_width: Target width in pixels, 1 .. ``MAX_UPSCALE * width``. The
+                height follows the aspect ratio (rounded, at least 1). None or the
+                image width: no scaling.
+            value_range: ``(lo, hi)`` maps lo to 0 and hi to 255, values outside are
+                clamped. ``"auto"``: the minimum and maximum of the converted
+                image (over the shown channels); a flat image becomes black.
+                None: the full range of the pixel format, e.g. 0..4095 for Mono12,
+                0..65535 for uint16 data of unknown format.
+            channels: Which source channels are shown. ``k``: grey from channel k.
+                ``(r, g, b)``: channel indices for R, G, B, None for black. None:
+                by the pixel format (BGR8 is swapped to RGB), otherwise grey from
+                channel 0 for one or two channels (for YUYV the luma) and channels
+                0, 1, 2 for three or more. Not allowed for Bayer formats.
+            pixel_format: E.g. ``"Mono12"``, ``"BayerRG8"``, ``"BGR8"``. None: the
+                format of the camera session the image comes from; for an
+                ``ImgData`` not read from a camera, it follows from dtype and
+                channel count. An unknown name is logged as a warning (once) and
+                treated like None.
+
+        Returns:
+            numpy.ndarray: A new, writable, C-contiguous ``uint8`` array of shape
+            ``(H', W', 4)``: R, G, B and alpha 255.
+
+        Raises:
+            TypeError: ``data`` is not uint8/uint16, or an argument has the wrong type.
+            ValueError: An argument is out of range, the pixel format does not
+                fit ``data``, or a Bayer image is smaller than 2 x 2.
+        """
+        data = np.asarray(self.data)
+        if data.dtype != np.uint8 and data.dtype != np.uint16:
+            raise TypeError(f"to_rgba needs uint8 or uint16 data, got {data.dtype}")
+        if data.ndim == 2:
+            data = data[:, :, np.newaxis]
+        if data.ndim != 3 or 0 in data.shape:
+            raise ValueError(f"to_rgba needs an (H, W) or (H, W, C) image, got shape {data.shape}")
+        height, width, nch = data.shape
+
+        fmt = self._resolve_format(pixel_format, data)
+        bits = fmt.bits if fmt is not None else 8 * data.itemsize
+        layout = fmt.layout if fmt is not None else "channels"
+        channel_map = _channel_map(channels, nch, fmt)
+        lo, hi, auto = _value_range(value_range, bits)
+        out_width, out_height = _target_size(scale_width, width, height)
+        return _hik.to_rgba(np.ascontiguousarray(data), layout, channel_map, out_width, out_height, lo, hi, auto)
+
+    def _resolve_format(self, pixel_format: str | None, data: np.ndarray) -> _PixelFormat | None:
+        if pixel_format is not None and not isinstance(pixel_format, str):
+            raise TypeError(f"pixel_format must be a str or None, got {type(pixel_format).__name__}")
+        name = pixel_format
+        if name is None and self._handle is not None:
+            comment = getattr(self._handle, "comment", None)
+            name = _format_from_comment(comment) if isinstance(comment, str) else None
+        if name is None:
+            return None
+        fmt = _parse_pixel_format(name)
+        if fmt is None:
+            _warn_unknown_format(name)
+            return None
+        dtype = np.dtype(np.uint8 if fmt.bits == 8 else np.uint16)
+        if data.dtype != dtype or data.shape[2] != fmt.channels:
+            raise ValueError(
+                f"pixel format {name} needs {fmt.channels} channel(s) of {dtype.name}, "
+                f"got {data.shape[2]} of {data.dtype}"
+            )
+        return fmt
+
     @classmethod
     def _from_handle(cls, handle: Any) -> ImgData:
         before = int(handle.ts_before_ns)
@@ -67,6 +166,117 @@ class ImgData:
             slot=int(handle.slot),
             _handle=handle,
         )
+
+
+# --------------------------------------------------------------- to_rgba helpers
+
+
+@dataclass(frozen=True)
+class _PixelFormat:
+    layout: str                        #: "channels" or "bayer_rg" / "bayer_gr" / "bayer_gb" / "bayer_bg"
+    bits: int                          #: significant bits per sample
+    channels: int                      #: samples per pixel
+    channel_map: tuple[int, int, int]  #: default source channel of R, G, B
+
+
+_FORMAT_RE = re.compile(r"Mono(?P<mono>8|10|12|16)|Bayer(?P<bayer>RG|GR|GB|BG)(?P<bbits>8|10|12|16)|(?P<rgb>RGB|BGR)8")
+
+
+@functools.lru_cache(maxsize=64)
+def _parse_pixel_format(name: str) -> _PixelFormat | None:
+    """The formats a camera can store (CameraBase pixelLayout), None for any other name."""
+    m = _FORMAT_RE.fullmatch(name)
+    if m is None:
+        return None
+    if m["mono"]:
+        return _PixelFormat("channels", int(m["mono"]), 1, (0, 0, 0))
+    if m["bayer"]:
+        return _PixelFormat("bayer_" + m["bayer"].lower(), int(m["bbits"]), 1, (0, 0, 0))
+    return _PixelFormat("channels", 8, 3, (0, 1, 2) if m["rgb"] == "RGB" else (2, 1, 0))
+
+
+@functools.lru_cache(maxsize=16)
+def _format_from_comment(comment: str) -> str | None:
+    """``pixel_format`` of a session comment (JSON of ``Camera._session_comment``): parsed once per session."""
+    try:
+        info = json.loads(comment)
+    except ValueError:
+        return None
+    name = info.get("pixel_format") if isinstance(info, dict) else None
+    return name if isinstance(name, str) else None
+
+
+@functools.lru_cache(maxsize=64)
+def _warn_unknown_format(name: str) -> None:
+    """Warn once per name, not for every frame of a live view."""
+    _logging.active_logger().warning(
+        f"ImgData.to_rgba: unknown pixel format {name!r} - shown by its dtype and channel count"
+    )
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, numbers.Integral) and not isinstance(value, bool)
+
+
+def _is_real(value: Any) -> bool:
+    return isinstance(value, numbers.Real) and not isinstance(value, bool)
+
+
+def _channel(value: Any, nch: int) -> int:
+    if not _is_int(value):
+        raise TypeError(f"a channel index must be an int or None, got {type(value).__name__}")
+    if not 0 <= value < nch:
+        raise ValueError(f"channel index {value} out of range for an image with {nch} channel(s)")
+    return int(value)
+
+
+def _channel_map(channels: Any, nch: int, fmt: _PixelFormat | None) -> tuple[int, int, int]:
+    """Source channel shown as R, G, B; -1 = black."""
+    if fmt is not None and fmt.layout != "channels":
+        if channels is not None:
+            raise ValueError("channels cannot be chosen for a Bayer format (it has one channel)")
+        return (0, 0, 0)
+    if channels is None:
+        if fmt is not None:
+            return fmt.channel_map
+        return (0, 0, 0) if nch < 3 else (0, 1, 2)
+    if _is_int(channels):
+        k = _channel(channels, nch)
+        return (k, k, k)
+    if isinstance(channels, (tuple, list)) and len(channels) == 3:
+        r, g, b = (-1 if c is None else _channel(c, nch) for c in channels)
+        return (r, g, b)
+    raise TypeError("channels must be an int, a tuple (r, g, b) of int or None, or None")
+
+
+def _value_range(value_range: Any, bits: int) -> tuple[float, float, bool]:
+    """(lo, hi, auto) for the C++ conversion."""
+    if value_range is None:
+        return 0.0, float(2**bits - 1), False
+    if isinstance(value_range, str):
+        if value_range == "auto":
+            return 0.0, 1.0, True
+        raise ValueError(f"value_range must be (lo, hi), 'auto' or None, got {value_range!r}")
+    if isinstance(value_range, (tuple, list)) and len(value_range) == 2 and all(_is_real(v) for v in value_range):
+        lo, hi = float(value_range[0]), float(value_range[1])
+        if not (math.isfinite(lo) and math.isfinite(hi)) or hi <= lo:
+            raise ValueError(f"value_range needs finite lo < hi, got {value_range!r}")
+        return lo, hi, False
+    raise TypeError(f"value_range must be (lo, hi), 'auto' or None, got {type(value_range).__name__}")
+
+
+def _target_size(scale_width: Any, width: int, height: int) -> tuple[int, int]:
+    """(width, height) of the result; the height keeps the aspect ratio, rounded half up."""
+    if scale_width is None:
+        return width, height
+    if not _is_int(scale_width):
+        raise TypeError(f"scale_width must be an int or None, got {type(scale_width).__name__}")
+    target = int(scale_width)
+    if not 1 <= target <= MAX_UPSCALE * width:
+        raise ValueError(f"scale_width must be 1..{MAX_UPSCALE * width} for a width of {width}, got {target}")
+    if target == width:
+        return width, height
+    return target, max(1, (2 * height * target + width) // (2 * width))
 
 
 _DTYPE_BY_DEPTH = {1: "uint8", 2: "uint16", 8: "float64"}

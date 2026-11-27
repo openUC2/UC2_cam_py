@@ -187,7 +187,38 @@ set(_hik_core_sources
     src/CamIpc.cpp
     src/CamWorker.cpp
     src/RemoteCamera.cpp
-    src/Version.cpp)
+    src/Version.cpp
+    src/ImageConvert.cpp
+    src/ImageConvert_scalar.cpp)
+
+# convertToRgba() (ImageConvert.h): next to the scalar reference kernels one
+# SIMD kernel set per architecture - SSE4.1 on x86-64 (chosen at run time if
+# the CPU has it), NEON on aarch64 (always present there).
+set(_hik_convert_sources src/ImageConvert.cpp src/ImageConvert_scalar.cpp)
+set(_hik_convert_defs "")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    list(APPEND _hik_core_sources src/ImageConvert_sse41.cpp)
+    list(APPEND _hik_convert_sources src/ImageConvert_sse41.cpp)
+    list(APPEND _hik_convert_defs HIK_CONVERT_HAVE_SSE41=1)
+    if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        # Only this file: the kernels are selected at run time, the rest of
+        # the library stays at the x86-64 baseline.
+        set_property(SOURCE src/ImageConvert_sse41.cpp APPEND PROPERTY COMPILE_OPTIONS -msse4.1)
+    endif()
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    list(APPEND _hik_core_sources src/ImageConvert_neon.cpp)
+    list(APPEND _hik_convert_sources src/ImageConvert_neon.cpp)
+    list(APPEND _hik_convert_defs HIK_CONVERT_HAVE_NEON=1)
+endif()
+# The SIMD and the scalar kernels must give bit-identical results: no fused
+# multiply-add anywhere (GCC would otherwise contract a*b+c on aarch64).
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set_property(SOURCE ${_hik_convert_sources} APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+endif()
+if(_hik_convert_defs)
+    set_property(SOURCE ${_hik_convert_sources} APPEND PROPERTY COMPILE_DEFINITIONS ${_hik_convert_defs})
+endif()
+
 if(HIK_HAVE_MVS)
     # Everything that talks to the SDK (MvCameraControl.h).
     list(APPEND _hik_core_sources
