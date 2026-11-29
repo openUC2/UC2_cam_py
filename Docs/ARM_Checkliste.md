@@ -54,13 +54,19 @@ od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current   # 5000
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build git libx11-dev
+sudo apt install build-essential cmake ninja-build git libx11-dev python3-dev
 curl -LsSf https://astral.sh/uv/install.sh | sh     # danach eine neue Shell öffnen
 uv --version
 ```
 
 - **Python:** Das Paket läuft mit 3.12 bis 3.15, entwickelt wird mit 3.13 (`.python-version`).
   Trixie bringt 3.13 schon mit; unter Bookworm (3.11) lädt `uv` die Version in §4 selbst.
+- **`python3-dev`:** Unter Trixie baut `uv sync` (§4) die Erweiterung gegen das System-Python
+  `/usr/bin/python3.13`. Dessen Header liefert Debian im Paket `python3-dev`. Ohne sie bricht
+  `uv sync` beim Konfigurieren ab mit `Could NOT find Python (missing: Development.Module)` und
+  `Cannot find the directory "/usr/include/python3.13"`. Unter Bookworm schadet das Paket nicht.
+  - **Sonst**, wenn der Fehler schon aufgetreten ist: `sudo apt install python3-dev`, dann
+    `rm -rf build/cp313-cp313-linux_aarch64` und `uv sync` erneut.
 - **Optional, für §6 und §8:** `sudo apt install stress-ng valgrind`.
 
 ## 3. Quellcode und MVS-SDK
@@ -111,6 +117,11 @@ uv run c_tests
   - Am Ende steht `100% tests passed`. Die vier Hardware-Tests stehen ohne Kamera auf „Skipped“.
 - **Lock-freie Atomics:** Die `static_assert`s auf lock-freie 32- und 64-Bit-Atomics in
   `UC2_RingBuff.cpp` greifen schon beim Kompilieren. Läuft der Build durch, sind sie erfüllt.
+- **Neu konfiguriert:** Meldet `c_tests` `build/debug was configured with …, which no longer
+  exists - configuring it afresh`, stammt der Ordner aus einer früheren `.venv`, etwa von vor dem
+  Wechsel auf Python 3.13. `c_tests` konfiguriert ihn dann selbst von vorn, das ist kein Fehler.
+  Die anderen Build-Ordner (`build/profile`, `build/asan`, `build/tsan`) brauchen in dem Fall
+  `cmake --preset <name> --fresh` von Hand.
 - **Sonst:** die komplette Ausgabe sichern. `c_tests` zeigt fehlgeschlagene Tests bereits mit ihrer
   Ausgabe (`--output-on-failure`).
 
@@ -338,7 +349,7 @@ wird gar nicht erkannt. Die Grenze mit `usb_max_current_enable=1` aufzuheben hil
 denn das Netzteil liefert den Strom trotzdem nicht. Eine GigE-Kamera mit eigener Versorgung (PoE
 oder Netzteil) betrifft das nicht.
 
-Einmal je Rechner, mit root: HikRobots Skripte für USB3-Kameras. Für GigE-Kameras sind es
+Mit root: HikRobots Skripte für USB3-Kameras. Für GigE-Kameras sind es
 `set_rp_filter.sh` und `set_socket_buffer_size.sh`. Die Skripte vor dem Ausführen lesen.
 
 ```bash
@@ -346,7 +357,27 @@ sudo External/hik/MVS/scripts/set_usb_priority.sh
 sudo External/hik/MVS/scripts/set_usbfs_memory_size.sh
 ```
 
-Danach die Kamera neu einstecken und die Tests sowie die Live-Ansicht starten:
+- **`set_usb_priority.sh`** legt die udev-Regel `/etc/udev/rules.d/80-drivers-SDK-2bdf.rules` an.
+  Mit ihr darf ein normaler Benutzer die Kamera öffnen. Sie bleibt erhalten, also einmal je Rechner.
+- **`set_usbfs_memory_size.sh`** setzt den usbfs-Speicher auf 2000 MB, aber nur bis zum nächsten
+  Neustart (Standard 16 MB). Mit 16 MB wird die Kamera zwar gefunden, verliert aber bei voller
+  Bildrate Bilder. Meldet das Skript „Unsupported distribution.“ oder `unexpected operator`, ist
+  das harmlos, der Wert wird trotzdem gesetzt. Dauerhaft wird er über die Kernel-Kommandozeile,
+  danach neu starten:
+
+  ```bash
+  grep -q usbfs_memory_mb /boot/firmware/cmdline.txt ||
+    sudo sed -i '1 s/$/ usbcore.usbfs_memory_mb=2000/' /boot/firmware/cmdline.txt
+  ```
+
+Danach die Kamera neu einstecken und prüfen:
+
+```bash
+lsusb -d 2bdf: | awk '{print "/dev/bus/usb/"$2"/"substr($4,1,3)}' | xargs ls -l   # crw-rw-rw-
+cat /sys/module/usbcore/parameters/usbfs_memory_mb                                # 2000
+```
+
+Dann die Tests sowie die Live-Ansicht starten:
 
 ```bash
 uv run pytest -m hardware       # die Python-Tests mit echter Kamera
@@ -370,6 +401,14 @@ EOF
   - Die Live-Ansicht läuft flüssig.
   - Die Log-Zeile `Recording to disk stopped: … (N images saved, 0 dropped)` erscheint.
 - **Sonst:**
+  - **`uv run main` zeigt die Kamera nicht**, obwohl sie Strom hat:
+    - `lsusb -d 2bdf:` zeigt nichts: Netzteil (`max_current` in §1) und Kabel prüfen, beim
+      Neueinstecken `sudo dmesg -w` mitlaufen lassen (`over-current`, `device descriptor read
+      error`).
+    - `lsusb -t` zeigt an der Kamera 480M statt 5000M: Sie steckt an einem USB2-Port (schwarz)
+      oder das Kabel kann kein USB3.
+    - `lsusb` zeigt sie, aber das Gerät gehört `root:root` mit `crw-rw-r--` (Prüfbefehl oben):
+      Die udev-Regel fehlt. `set_usb_priority.sh` ausführen und die Kamera neu einstecken.
   - `dropped > 0` heißt, der Datenträger kommt nicht mit. Bildrate, Auflösung und Datenträger
     notieren.
   - Bricht die Kamera ab oder fehlen Bilder in der Live-Ansicht: Prüfen, ob die USB-Skripte oben
@@ -451,7 +490,33 @@ bestimmt die SSD das Tempo.
     (Datenrate der SSD). Das bleibt unter dem Bildabstand von etwa 25–30 ms, `dropped` ist 0.
   - **SD-Karte als Ziel eines langen Laufs:** erwartet `dropped > 0`, denn eine SD-Karte schreibt
     langsamer, als die Kamera liefert (etwa 70–90 MiB/s). Das ist kein Fehler, sondern der Grund,
-    warum §9 auf eine SSD aufnimmt.
+    warum §9 auf eine SSD aufnimmt. Am Pi beobachtet (2026-11-29, 3000 Bilder):
+    - **Ablauf:** Die ersten paar hundert Bilder fängt der Page-Cache ab. Danach bremst der Kernel
+      den Schreiber auf das Tempo der Karte, und der Ring (20 Slots, etwa 0,7 s) läuft über.
+    - **Log:** Der erste verlorene Frame kommt sofort als `FileStreamSink: the writer is falling
+      behind the camera - frame N …`. Danach folgt höchstens alle 5 s eine Zusammenfassung
+      (`… more frames lost in the last 5.0 s (frames A-B), T of them torn …`).
+    - **Zerrissene Datensätze:** Hat die Kamera den Slot während des Schreibens neu beschrieben,
+      bleibt der Datensatz in der Datei und ist markiert (Bit `kFlagTorn` in `flags`, im
+      OME-TIFF-Export `torn`). Die Dateizeile des Skripts zählt sie: `N images (T torn)`.
+    - **`stop()` kann an seiner Frist scheitern:** Am Ende wartet `fsync()` auf den ganzen Rückstand
+      im Page-Cache. Bei 8 GB RAM ist das gut 1 GB, bei 20–40 MB/s dauert das länger als die 30 s,
+      die `stop()` wartet. Dann kommen `no answer to the stop within 30000 ms - process killed` und
+      `Measurement failed: … has no write statistics`. Die Aufnahme schreibt der Kernel trotzdem zu
+      Ende. Vor dem nächsten Lauf `sync` abwarten. Das ist ein offener Punkt
+      ([.claude/openPoints.md](../.claude/openPoints.md), „Eine überschrittene Antwortfrist …“).
+    - **Damit der lange Lauf auf der SD-Karte trotzdem durchläuft:** den Rückstand für die Dauer
+      des Laufs begrenzen, dann bleibt das `fsync()` am Ende unter 30 s. Die Verluste beginnen
+      dabei früher. Alternativ die Bildrate senken, z. B. `--frame-rate 10` (etwa 23 MB/s).
+
+      ```bash
+      sudo sysctl vm.dirty_background_bytes=67108864 vm.dirty_bytes=268435456   # 64 / 256 MiB
+      uv run python Examples/CharacterizePerformance.py --images 3000 --no-rgba
+      sudo sysctl vm.dirty_background_ratio=10 vm.dirty_ratio=20                 # zurück auf Standard
+      ```
+    - **Zum Beobachten** in einem zweiten Terminal:
+      `watch -n1 "grep -E '^(Dirty|Writeback):' /proc/meminfo"`. Zuerst wächst nur `Dirty`, ab der
+      Hintergrund-Schwelle (10 % des Speichers) ist `Writeback` dauerhaft größer als null.
   - **Teil B:**
     - Die Kopfzeile zeigt `kernel set: neon`.
     - Die Zeiten liegen etwa beim 2- bis 3-Fachen der x86-Werte, z. B. Mono16 in voller Größe mit
@@ -465,6 +530,9 @@ bestimmt die SSD das Tempo.
     Teil B sichern.
   - **`dropped > 0` schon im kurzen Lauf auf der SSD:** die USB-Anbindung der SSD und die
     Stromversorgung prüfen (§9), `dmesg | tail` sichern.
+  - **`Measurement failed: … has no write statistics`** nach `no answer to the stop within
+    30000 ms`: `stop()` hat das `fsync()` nicht in 30 s geschafft. Siehe oben „SD-Karte als Ziel
+    eines langen Laufs“: mit begrenztem Rückstand oder auf der SSD wiederholen.
   - **`No HikRobot camera found` oder `no new image within 5 s`:** zurück zu §9. Ohne Kamera
     misst `--simulated` beide Teile mit der simulierten Kamera (Mono16 1920 × 1200).
   - **Ergebnis zurückmelden:** die Ausgaben der drei Kamera-Läufe; sie schließen in

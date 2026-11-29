@@ -103,7 +103,11 @@ enum FrameFlag : uint32_t
     kFlagWriting = 1u << 0,   ///< a write into this slot is in progress
     kFlagWritten = 1u << 1,   ///< the write completed; the frame is readable
     kFlagRead    = 1u << 2,   ///< at least one consumer has read the frame
-    kFlagSaved   = 1u << 3    ///< the frame has been written to disk
+    kFlagSaved   = 1u << 3,   ///< the frame has been written to disk
+    /// Only in container files, never on a ring slot: the producer recycled the
+    /// slot while the record was being written, so its payload may mix two
+    /// frames. Set by the disk streamer after the write (FullPolicy::Overwrite only).
+    kFlagTorn    = 1u << 4
 };
 
 /// Maximum number of consumers that can hold the producer back in Wait mode.
@@ -787,6 +791,10 @@ private:
 /// With RingBuffer::Config::writeStats the writer also times every `writev()`
 /// and the final `fsync()` + `close()`, and rewrites the sidecar with a
 /// `"writeStats"` block when the file is closed.
+///
+/// A record whose slot the producer recycled during the `writev()` stays in the
+/// file and gets kFlagTorn in its header (rewritten with `pwrite()`). Lost frames
+/// are logged once when the first one occurs and then summarised every 5 s.
 class FileStreamSink
 {
 public:
@@ -795,6 +803,7 @@ public:
     {
         uint64_t framesSaved   = 0;    ///< frames appended (the ones timed)
         uint64_t framesDropped = 0;    ///< frames recycled before or while they were saved
+        uint64_t framesTorn    = 0;    ///< of framesDropped: in the file, marked kFlagTorn
         double   meanNs        = 0.0;  ///< mean duration of one frame's writev()
         double   stdNs         = 0.0;  ///< its standard deviation (population)
         int64_t  minNs         = 0;    ///< shortest frame write
@@ -817,6 +826,7 @@ public:
     std::string filePath() const;     ///< container path, empty until a file was opened
     uint64_t    framesSaved() const;  ///< frames appended to the container
     uint64_t    framesDropped() const;///< frames recycled before they could be saved
+    uint64_t    framesTorn() const;   ///< of framesDropped(): recycled while written, marked kFlagTorn
     bool        hasError() const;     ///< a write or open failed
     /// @return the write timing of the last closed file; all zero without
     ///         RingBuffer::Config::writeStats or before the first file was closed.
@@ -836,6 +846,11 @@ private:
     void onFrame();
     void onSessionEnd();
     void writerLoop();
+    /// Count a lost frame (@p torn: in the file, marked) and log it: the first
+    /// one of a file at once, later ones summarised (writer thread only).
+    void noteLoss(uint64_t sequence, bool torn);
+    /// Log the losses noted since the last report, if any (writer thread, or after it was joined).
+    void reportLosses();
     /// Write `<file>.json` (via a temporary file and rename()); with @p stats
     /// also the "writeStats" block.
     bool writeSidecar(const UC2_SessionHeader& header, const WriteStats* stats = nullptr) const;
@@ -855,7 +870,17 @@ private:
     uint32_t              m_consumer = kAnonymousConsumer;
     std::atomic<uint64_t> m_saved;
     std::atomic<uint64_t> m_dropped;
+    std::atomic<uint64_t> m_torn;
     std::atomic<bool>     m_error;
+    uint64_t              m_fileBytes = 0;     ///< file offset of the next record (writer thread)
+
+    // Loss report (noteLoss()); writer thread only, until it has been joined.
+    bool                  m_lossReported = false;  ///< the first loss of this file was logged
+    int64_t               m_lossSinceNs  = 0;      ///< start of the current summary window
+    uint64_t              m_lossCount    = 0;      ///< losses in the window
+    uint64_t              m_lossTorn     = 0;      ///< of them torn
+    uint64_t              m_lossFirst    = 0;      ///< first and last sequence in the window
+    uint64_t              m_lossLast     = 0;
 
     // Write timing (Config::writeStats). Fixed per file in onSessionStart();
     // the running sums belong to the writer thread until it has been joined.
@@ -868,6 +893,19 @@ private:
     int64_t               m_writeMax  = 0;
     WriteStats            m_lastStats;         ///< of the last closed file, under m_mtx
 };
+
+namespace testing {
+
+/// Called by every FileStreamSink writer after a frame's `writev()` and before
+/// it checks that the slot was not recycled meanwhile, with the frame's sequence.
+using StreamWriteHook = void (*)(void* ctx, uint64_t sequence);
+
+/// Tests only: install @p hook with @p ctx (nullptr, the default, removes it).
+/// The hook runs on the writer thread; it may commit frames to the ring as long
+/// as no other producer is active at the same time.
+void setStreamWriteHook(StreamWriteHook hook, void* ctx);
+
+} // namespace testing
 
 } // namespace hik
 

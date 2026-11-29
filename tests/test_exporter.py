@@ -33,8 +33,14 @@ def _record(open_camera, frames: int = 8, **kwargs) -> tuple[str, uc2_cam_py.Img
     return cam.recording_file, cam.get_image_info()
 
 
-def _write_uc2rb(path: Path, frames: np.ndarray, sequences: list[int] | None = None, header_bytes: int = 8448) -> None:
-    """A synthetic recording of ``frames`` (T, H, W, C), written with the reader's own layout."""
+def _write_uc2rb(
+    path: Path, frames: np.ndarray, sequences: list[int] | None = None, header_bytes: int = 8448,
+    torn: set[int] = frozenset(),
+) -> None:
+    """A synthetic recording of ``frames`` (T, H, W, C), written with the reader's own layout.
+
+    The records whose sequence is in ``torn`` get the torn bit, as the disk writer sets it.
+    """
     t_count, height, width, channels = frames.shape
     frame_bytes = height * width * channels * frames.itemsize
     sequences = list(range(t_count)) if sequences is None else sequences
@@ -56,7 +62,7 @@ def _write_uc2rb(path: Path, frames: np.ndarray, sequences: list[int] | None = N
             fh["sequence"], fh["nbytes"] = seq, frame.nbytes
             fh["tsBeforeNs"] = 5_000_000_000 + seq * 10_000_000
             fh["tsAfterNs"] = fh["tsBeforeNs"] + 2_000
-            fh["slot"], fh["flags"] = seq % 4, 0b1010
+            fh["slot"], fh["flags"] = seq % 4, 0b1010 | (_uc2rb.FLAG_TORN if seq in torn else 0)
             fh["width"], fh["height"], fh["channels"], fh["depth"] = width, height, channels, frames.itemsize
             f.write(fh.tobytes())
             f.write(np.ascontiguousarray(frame).tobytes())
@@ -219,6 +225,31 @@ def test_lost_frames_show_as_gaps_in_the_sequence(tmp_path) -> None:
         seqs = [int(_annotation(root, p.find("ome:AnnotationRef", OME).get("ID"))["sequence"]) for p in planes]
         assert seqs == [5, 6, 9]
         assert [_page_json(tif, t, exporter.FRAME_HEADER_TAG)["sequence"] for t in range(3)] == [5, 6, 9]
+
+
+def test_torn_frames_are_exported_and_marked(tmp_path, caplog) -> None:
+    frames = np.arange(4 * 4 * 4, dtype=np.uint16).reshape(4, 4, 4, 1)
+    path = tmp_path / "torn.uc2rb"
+    _write_uc2rb(path, frames, torn={1, 2})
+    _, records, _ = _read_back(path)
+    assert [r.torn for r in records] == [False, True, True, False]
+    with exporter.export_as_ome_tiff(path) as tif:
+        assert np.array_equal(tif.series[0].asarray(), frames[..., 0])   # kept, nothing left out
+        root = ET.fromstring(tif.ome_metadata)
+        planes = root.findall("ome:Image/ome:Pixels/ome:Plane", OME)
+        marks = [_annotation(root, p.find("ome:AnnotationRef", OME).get("ID"))["torn"] for p in planes]
+        assert marks == ["false", "true", "true", "false"]
+        assert _page_json(tif, 1, exporter.FRAME_HEADER_TAG)["flags"] & _uc2rb.FLAG_TORN
+        assert not _page_json(tif, 0, exporter.FRAME_HEADER_TAG)["flags"] & _uc2rb.FLAG_TORN
+    warnings = [r.getMessage() for r in caplog.records if "may be torn" in r.getMessage()]
+    assert len(warnings) == 1 and "2 of 4 images" in warnings[0]
+
+
+def test_a_recording_without_torn_frames_exports_without_that_warning(tmp_path, caplog) -> None:
+    _write_uc2rb(tmp_path / "clean.uc2rb", np.zeros((2, 4, 4, 1), np.uint8))
+    with exporter.export_as_ome_tiff(tmp_path / "clean.uc2rb"):
+        pass
+    assert "may be torn" not in caplog.text
 
 
 def test_a_cut_off_last_frame_is_left_out_with_a_warning(tmp_path, caplog) -> None:

@@ -21,14 +21,28 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
   Raspberry Pi) exactly as it delivers them, with `frames.json` for format, sequence numbers and
   timestamps; `--list` shows formats, sizes, frame rates and controls. It talks to V4L2 directly
   and is not part of the camera interface (no V4L2 vendor yet).
+- **Torn records are marked in the recording.** If the camera reuses a ring slot while the disk
+  writer is still writing it (overwrite policy, a writer that falls behind), the record stays in
+  the `.uc2rb` file as before, but its frame header now gets the new bit `kFlagTorn` (`1 << 4`) in
+  `flags`. The OME-TIFF export keeps such images and marks them (`"torn": "true"` in the frame
+  annotation), with one WARNING with their number. The `writeStats` block of the sidecar has the
+  new field `framesTorn`, a part of `framesDropped`. The file format stays version 1.
+  `RingBuff_REF.md` §8, interface spec §9.
 
 ### Changed
+
+- **Lost frames are summarised in the log.** Until now the disk writer logged one WARNING for
+  every torn record and nothing for frames that were gone before it got to them. Now it logs
+  the first lost frame of a file at once, then at most one summary every 5 s (number, of them
+  torn, first and last frame), and the rest when the file is closed. The closing INFO line also
+  names the torn ones.
 
 - `Examples/MeasureSaveTime.py` is now `Examples/CharacterizePerformance.py`. Besides the saving
   (write and readout time per image, as before) it times `ImgData.to_rgba()`, SIMD against the
   scalar kernels: on the camera's last image at several widths, and on synthetic 1920 x 1200
   Mono16, RGB8 and BayerRG8 images, the same on every machine. New options: `--rgba-reps` and
-  `--no-rgba`. The ARM checklist runs it in its new §11.
+  `--no-rgba`. The ARM checklist runs it in its new §11. Its file line also shows how many of
+  the images in the file are torn.
 
 ## [2.2.2] - 2026-11-25
 

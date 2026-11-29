@@ -50,6 +50,10 @@ FRAME_HEADER = np.dtype({
 MAGIC = b"UC2RB"
 FORMAT_VERSION = 1
 
+#: ``FrameFlag`` bits of ``UC2_FrameHeader.flags`` (``core/include/UC2_RingBuff.h``).
+FLAG_SAVED = 1 << 3   #: the frame was written to disk (set on every record)
+FLAG_TORN = 1 << 4    #: the slot was recycled while the record was written: the pixels may mix two frames
+
 
 @dataclass(frozen=True)
 class FrameRecord:
@@ -71,6 +75,11 @@ class FrameRecord:
     def time_ns(self) -> int:
         """Midpoint of the two timestamps, as ``ImgData.time_ns``."""
         return (self.time_before_ns + self.time_after_ns) // 2
+
+    @property
+    def torn(self) -> bool:
+        """The record may be torn: the camera reused its ring slot while it was being written."""
+        return bool(self.flags & FLAG_TORN)
 
     def header(self) -> dict[str, int]:
         """The frame header fields (without the file offset)."""

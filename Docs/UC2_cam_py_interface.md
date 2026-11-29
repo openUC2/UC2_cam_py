@@ -604,7 +604,7 @@ for path in exporter.list_raw_files():                 # the default recording f
   - in the OME-XML as the image's `Plane` (`TheT` = position in the file, `DeltaT` = seconds
     since the session start, middle of the frame's two timestamps) with a `MapAnnotation`
     (namespace `openuc2.org/uc2_cam_py/frame`: `sequence`, `time_before_ns`, `time_after_ns`,
-    `time_ns`, `slot`, `flags`);
+    `time_ns`, `slot`, `flags`, `torn` = `"true"`/`"false"`);
   - as JSON in the private TIFF tag **65400** (`exporter.FRAME_HEADER_TAG`) of the image's own
     page: every field of the frame header. With tifffile, read it with
     `tif.pages.get(i, aspage=True).tags[exporter.FRAME_HEADER_TAG].value`.
@@ -613,8 +613,10 @@ for path in exporter.list_raw_files():                 # the default recording f
 **Limits:**
 
 - Frames lost while recording show as gaps in `sequence`; `TheT` counts on without gaps.
-- A frame that was torn while it was written (only with the overwrite policy) cannot be
-  recognised: the `.uc2rb` file does not mark it.
+- A frame that was torn while it was written (only with the overwrite policy: the camera reused
+  its ring slot, so the pixels may mix two frames) is kept in the export and marked: `torn` =
+  `"true"` in its frame annotation and bit 4 (`1 << 4`) in `flags`. The export logs one WARNING
+  with their number. Recordings made before 2.4.0 do not mark such frames.
 - A cut-off last frame (an interrupted recording, or one still being written) is left out with
   a WARNING.
 - Long recordings make a large OME-XML, about 0.3 KB per frame.

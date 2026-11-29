@@ -12,8 +12,10 @@ nicht wieder vergeben; die nächste Minor-Version ist 2.4.0.
 „V4L2“ (openPoints.md, Punkt „V4L2-Vendor (USB-Webcam), Teil B“). Er wartet auf die ausdrückliche
 Freigabe des Nutzers.
 **Alle offenen Punkte** stehen mit Datum und Dringlichkeit in [openPoints.md](openPoints.md).
-**Letzte Arbeitsschritte:** `MeasureSaveTime.py` → `CharacterizePerformance.py` mit
-`to_rgba`-Messung. Davor offene Punkte nach `openPoints.md` verschoben. Davor `ImgData.to_rgba()`
+**Letzte Arbeitsschritte:** Zerrissene Datensätze mit `kFlagTorn` markiert, das Verlust-Log
+zusammengefasst, ARM-Checkliste §11 zum langen SD-Lauf. Davor ARM-Checkliste §5/§9 (udev-Regel,
+usbfs dauerhaft) und `c_tests` mit `--fresh` bei verschwundenem cmake. Davor ARM-Checkliste §2 um `python3-dev` ergänzt (Trixie). Davor
+`MeasureSaveTime.py` → `CharacterizePerformance.py` mit `to_rgba`-Messung. Davor offene Punkte nach `openPoints.md` verschoben. Davor `ImgData.to_rgba()`
 mit SIMD-Kernels (SSE4.1/NEON) umgesetzt. Davor
 USB-Kamera an `/dev/video5` untersucht, `Examples/v4l2_raw_frames.py` geschrieben und den
 V4L2-Vendor geplant. Davor 2.2.2 mit Python 3.12–3.15 und
@@ -33,6 +35,114 @@ Dauerinformation (Aufbau, Konventionen, Fallstricke, Buildbefehle), §5–§13 d
 Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoints.md) lesen.
 
 ## Umgesetzte Pläne (neueste zuerst)
+
+### Zerrissene Datensätze markieren (`kFlagTorn`), Verlust-Log zusammenfassen, ARM-Checkliste §11 — 2026-11-30
+
+**Implementiert:** ja · **Committet:** nein
+
+- **Anlass:** Pi 5, SD-Karte, `CharacterizePerformance.py --images 3000 --no-rgba`:
+  - Ab etwa Bild 500 kamen WARN-Zeilen „record may be torn“ für jedes einzelne Bild.
+  - Am Ende scheiterte `stop()` an der 30-s-Frist (`fsync` des Rückstands im Page-Cache). Der
+    Kamera-Prozess wurde beendet, die Sidecar hatte keine `writeStats`.
+- **Umfang laut Nutzer:**
+  - Punkt 2 (Markieren), Punkt 3 (Log) und Punkt 4 (Checkliste) jetzt.
+  - Punkt 1 (Frist bzw. Rückstand im Page-Cache) später, nach einer Bewertung der Möglichkeiten.
+    Er steht in openPoints.md, „Eine überschrittene Antwortfrist …“, mit dem Einwand des Nutzers,
+    dass eine Writeback-Begrenzung das Auslesen bremsen könnte.
+- **Entscheidungen des Nutzers:**
+  - Der Export behält zerrissene Datensätze und markiert sie, statt sie wegzulassen.
+  - Der C++-Test läuft über einen Test-Hook.
+  - Markiert wird statt `ftruncate()` (Empfehlung FableEval Befund 3).
+- **C++** (`UC2_RingBuff.h/.cpp`):
+  - `kFlagTorn = 1u << 4`. Das Bit gibt es nur in Container-Dateien, `formatVersion` bleibt 1.
+  - Der Writer merkt sich die Dateiposition jedes Datensatzes (`m_fileBytes`). Bei
+    `!stillValid()` schreibt er das `flags`-Feld per `pwrite()` neu, mit `pwriteAll()`.
+  - Nach einem Schreibfehler setzt `lseek` die Position neu.
+  - Neu sind `framesTorn()`, `WriteStats::framesTorn` und `"framesTorn"` in der Sidecar.
+  - `noteLoss()`/`reportLosses()`: Der erste Verlust einer Datei kommt sofort als WARN. Danach
+    folgt höchstens alle 5 s eine Zusammenfassung (`kLossReportIntervalNs`), der Rest beim
+    Schließen. Das gilt jetzt auch für Frames, die schon weg waren, und die waren bisher stumm.
+    Die INFO beim Schließen lautet `(D dropped, T of them torn)`.
+  - `hik::testing::setStreamWriteHook()`: Ein atomarer Funktionszeiger, den der Writer nach dem
+    `writev()` und vor `stillValid()` aufruft.
+  - Ein Fehler fiel bei der Umsetzung auf und wurde behoben: Das bisherige `else` zum Hochzählen
+    von `saved` wäre nach dem Umbau auch bei einem Schreibfehler gelaufen (jetzt `else if (ok)`).
+- **Python:**
+  - `_uc2rb.FLAG_SAVED`/`FLAG_TORN` und `FrameRecord.torn`.
+  - Der Export setzt in der Frame-Annotation `"torn": "true"/"false"` und meldet einmal ein
+    WARNING mit der Anzahl.
+  - `CharacterizePerformance.py`: Die Dateizeile lautet `N images (T torn), D dropped`.
+- **Tests:**
+  - C++: „a frame recycled while it is written is marked torn in the file“ und „lost frames are
+    logged once and then summarised“. Der Hook wartet, bis der Test-Thread fertig produziert hat,
+    und meldet nur über Atomics, ohne Catch2-Assertions außerhalb des Test-Threads.
+  - Python: `test_torn_frames_are_exported_and_marked` und
+    `test_a_recording_without_torn_frames_exports_without_that_warning`.
+- **Doku:**
+  - `RingBuff_REF.md`: Flag-Tabelle, `UC2_FrameHeader`, §8 (Ablauf, Leser-Hinweise, `writeStats`,
+    Test-Hook).
+  - Interface-Spezifikation §9 und CHANGELOG `[Unreleased]`. Die Doku schreibt „seit 2.4.0“, die
+    nächste Minor-Version.
+  - ARM-Checkliste §11: Langer SD-Lauf mit Ablauf, Log, `torn`, `stop()`-Frist, Umgehung über
+    `vm.dirty_bytes`/`--frame-rate` und Beobachtung über `/proc/meminfo`. Unter „Sonst“ steht neu
+    „has no write statistics“.
+  - openPoints.md: Der Punkt „Antwortfrist“ hat den Pi-Befund und die Möglichkeiten, die zu bewerten
+    sind. „Beschädigte Datensätze“ heißt jetzt „Schreibfehler werden übergangen“, der Teil zu
+    zerrissenen Datensätzen ist erledigt.
+- **Geprüft:**
+  - `ctest --preset debug`: 170/170, die 4 Hardware-Tests übersprungen.
+  - Die zwei neuen Fälle 100-mal wiederholt (`--repeat until-fail:100`).
+  - ASan und TSan auf den Stream-Tests: je 12/12.
+  - `py_tests -m "not hardware"`: 382 bestanden, 1 übersprungen. Ruff ist sauber.
+  - `CharacterizePerformance.py --simulated --no-rgba`: zeigt `100 images (0 torn)`, die Sidecar
+    hat `"framesTorn": 0`.
+- **Offen (Nutzer, Pi):** den langen SD-Lauf wiederholen. Erwartet sind wenige zusammengefasste
+  WARN-Zeilen und `N images (T torn)`, mit `vm.dirty_bytes` auch ohne Abbruch bei `stop()`.
+
+### ARM-Checkliste §5/§9 nach dem Pi-Lauf, `c_tests` konfiguriert veraltete Bäume neu — 2026-11-29
+
+**Implementiert:** ja · **Committet:** nein
+
+- **Anlass** (Pi, Trixie):
+  - `uv run c_tests` brach mit `FileNotFoundError` ab. `build/debug` war mit dem `cmake` einer
+    3.12-`.venv` konfiguriert, die `uv sync` für 3.13 ersetzt hatte.
+  - `uv run main` zeigte die Kamera nicht, obwohl `lsusb` sie mit 5000M sah. Die udev-Regel
+    fehlte (`crw-rw-r--` `root:root`).
+- **Entscheidung des Nutzers:** `c_tests` konfiguriert automatisch mit `--fresh` neu, statt nur zu
+  melden.
+- **`tools/devtasks/src/uc2_devtasks/__init__.py`:** neue Funktion `_configure_command(cache)`.
+  - Ohne Cache gibt sie `cmake --preset debug` zurück.
+  - Findet `shutil.which()` das `CMAKE_COMMAND` des Caches nicht mehr, meldet sie das in einer
+    Zeile und gibt `… --fresh` zurück.
+  - Sonst gibt sie `None` zurück.
+- **`tests/test_devtasks.py`:** drei Tests dazu (kein Cache, verschwundenes cmake, vorhandenes
+  cmake).
+- **`Docs/ARM_Checkliste.md`:**
+  - §5: Punkt „Neu konfiguriert“. Andere Presets brauchen `--fresh` von Hand.
+  - §9: „Einmal je Rechner“ gilt nur noch für die udev-Regel. usbfs geht beim Neustart verloren,
+    dauerhaft über `usbcore.usbfs_memory_mb=2000` in `/boot/firmware/cmdline.txt` (mit
+    `grep -q`-Schutz).
+  - §9: Prüfbefehle `ls -l /dev/bus/usb/…` und `usbfs_memory_mb`. Unter „Sonst“ steht neu „Kamera
+    fehlt in `uv run main`“ mit den drei Fällen: kein `lsusb`, 480M oder fehlende Rechte.
+- **Geprüft:**
+  - `pytest tests/test_devtasks.py`: 16 bestanden.
+  - ruff: sauber.
+  - Echter Lauf: `CMAKE_COMMAND` in `build/debug` auf `/nonexistent/cmake` gesetzt, dann
+    `uv run c_tests`. Ergebnis: Meldung, `--fresh`, 168/168. Der zweite Lauf hat nur gebaut.
+    Danach `build/debug` wieder mit `/usr/bin/cmake` 4.3.0 konfiguriert, wie vorher (VS Code),
+    erneut 168/168.
+  - `py_tests -m "not hardware"`: 380 bestanden, 1 übersprungen.
+- **Offen (Nutzer, Pi):** den `cmdline.txt`-Befehl aus §9 ausführen, neu starten und
+  `usbfs_memory_mb` = 2000 prüfen.
+
+### ARM-Checkliste §2: `python3-dev` für das System-Python unter Trixie — 2026-11-29
+
+**Implementiert:** ja · **Committet:** nein
+
+- **Anlass:** `uv sync` auf dem Pi (Trixie, Python 3.13 vom System) fand `/usr/include/python3.13`
+  nicht (`missing: Development.Module`).
+- **Geändert:** `Docs/ARM_Checkliste.md` §2: `python3-dev` in der apt-Zeile, dazu ein Punkt mit
+  Grund, Fehlermeldung und Abhilfe (Paket installieren, `build/cp313-cp313-linux_aarch64` löschen).
 
 ### `MeasureSaveTime.py` → `CharacterizePerformance.py`: Speichern und `to_rgba` messen, ARM-Checkliste §11 — 2026-11-29
 

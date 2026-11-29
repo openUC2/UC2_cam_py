@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -45,10 +46,27 @@ def _py_tests(args: list[str]) -> int:
     return _run([sys.executable, "-m", "pytest", *args])
 
 
+def _configure_command(cache: Path) -> list[str] | None:
+    """The cmake call that ``c_tests`` must configure ``build/<PRESET>`` with first, ``None`` if the tree is fine.
+
+    A tree whose cmake is gone (``uv sync`` recreated .venv, e.g. for another Python) still points
+    into the old venv for cmake, Python and pybind11, so it is configured afresh.
+    """
+    if not cache.is_file():
+        return ["cmake", "--preset", PRESET]
+    configured_with = _cached(cache, "CMAKE_COMMAND", "cmake")
+    if shutil.which(configured_with):
+        return None
+    print(f"c_tests: build/{PRESET} was configured with {configured_with}, which no longer exists"
+          " - configuring it afresh", flush=True)
+    return ["cmake", "--preset", PRESET, "--fresh"]
+
+
 def _c_tests(args: list[str]) -> int:
     cache = _root() / "build" / PRESET / "CMakeCache.txt"
-    if not cache.is_file():
-        rc = _run(["cmake", "--preset", PRESET])
+    configure = _configure_command(cache)
+    if configure:
+        rc = _run(configure)
         if rc:
             return rc
     # Build with the cmake that configured the tree: under `uv run` the venv's cmake

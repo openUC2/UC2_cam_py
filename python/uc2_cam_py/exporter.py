@@ -22,6 +22,9 @@ What goes where in the OME-TIFF:
 
 ``TheT`` counts the images in the file; the ``sequence`` in the frame header is
 the camera's frame number, so frames lost while recording show as gaps there.
+Torn images (the camera reused the ring slot while the image was being written,
+so its pixels may mix two frames) are exported too: ``"torn": "true"`` in their
+frame annotation, bit 4 in ``flags``, and one WARNING with their number.
 """
 
 from __future__ import annotations
@@ -35,7 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import _hik, _uc2rb, defaults
+from . import _hik, _logging, _uc2rb, defaults
 from .data import ImgMetaData
 
 if TYPE_CHECKING:
@@ -127,6 +130,11 @@ def export_as_ome_tiff(
         records = _uc2rb.frame_records(f, source, meta)
         if not records:
             raise ValueError(f"{source} holds no images")
+        torn = sum(rec.torn for rec in records)
+        if torn:
+            _logging.package_logger().warning(
+                f"{source}: {torn} of {len(records)} images may be torn (the camera reused the ring slot while "
+                f"they were written); they are exported, marked \"torn\" in their frame annotation")
         xml = _ome_xml(meta, records, source)
         session_json = json.dumps(_session_fields(meta, source))
         rgb = meta.channels > 1
@@ -241,6 +249,7 @@ def _ome_xml(meta: ImgMetaData, records: list[_uc2rb.FrameRecord], source: Path)
             "time_ns": rec.time_ns,
             "slot": rec.slot,
             "flags": rec.flags,
+            "torn": "true" if rec.torn else "false",
         })
 
     # ASCII only (other characters as references): TIFF's ImageDescription is ASCII.

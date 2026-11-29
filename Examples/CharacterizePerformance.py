@@ -178,6 +178,8 @@ def report(rec: Recording, path: Path) -> None:
     interval = np.diff([r.time_before_ns for r in frames]) / 1e6
 
     saved, dropped = ws["framesSaved"], ws["framesDropped"]
+    # In the file but recycled while written (part of `dropped`); older sidecars lack the field.
+    torn = ws.get("framesTorn", sum(r.torn for r in frames))
     record_bytes = meta.frame_bytes + _uc2rb.FRAME_HEADER.itemsize
     write_s = (ws["frameWriteMeanNs"] * saved + ws["closeNs"]) / 1e9
     to_ms = 1e-6
@@ -187,7 +189,7 @@ def report(rec: Recording, path: Path) -> None:
     print(f"Camera     {rec.camera}")
     print(f"Image      {rec.settings}")
     print(f"File       {path} (+ .json)")
-    print(f"           {len(frames)} images, {dropped} dropped, {path.stat().st_size / MIB:.1f} MiB, "
+    print(f"           {len(frames)} images ({torn} torn), {dropped} dropped, {path.stat().st_size / MIB:.1f} MiB, "
           f"{meta.frame_bytes / MIB:.2f} MiB per image")
     print()
     print(f"{'':<20}{'mean':>10}{'std':>10}{'min':>10}{'max':>10}   [ms]")

@@ -153,8 +153,10 @@ Statusbits pro Frame in `UC2_SlotRecord::flags` und `UC2_FrameHeader::flags`.
 | `kFlagWritten` | `1<<1` | Frame vollständig und lesbar | `commitWrite()`; ersetzt `kFlagWriting` |
 | `kFlagRead` | `1<<2` | Mindestens ein Consumer hat gelesen | `ReadHandle::release(markRead=true)` / Destruktor |
 | `kFlagSaved` | `1<<3` | Frame liegt auf der Platte | `ReadHandle::release(…, markSaved=true)` |
+| `kFlagTorn` | `1<<4` | Nur in Container-Dateien: Der Slot wurde während des Schreibens recycelt, die Payload kann zwei Frames mischen | Writer-Thread des `FileStreamSink`, nachträglich per `pwrite()` (§8); nur unter `Overwrite` |
 
-`beginWrite()` setzt die Flags auf `kFlagWriting` zurück; `abortWrite()` setzt sie auf 0.
+`beginWrite()` setzt die Flags auf `kFlagWriting` zurück; `abortWrite()` setzt sie auf 0. Ein
+Ring-Slot trägt `kFlagTorn` nie.
 
 ### Skalare Konstanten
 
@@ -214,7 +216,7 @@ Datensatzkopf vor jedem Frame in der Container-Datei.
 | `tsBeforeNs` | `int64_t` | Monotonic-ns vor dem Auslesen des Frames |
 | `tsAfterNs` | `int64_t` | Monotonic-ns nach dem Auslesen |
 | `slot` | `uint32_t` | Ring-Slot, in dem der Frame lag |
-| `flags` | `uint32_t` | `FrameFlag`-Bits beim Speichern, immer inkl. `kFlagSaved` |
+| `flags` | `uint32_t` | `FrameFlag`-Bits beim Speichern, immer inkl. `kFlagSaved`; bei einem zerrissenen Datensatz zusätzlich `kFlagTorn` |
 | `width`, `height`, `channels` | `uint32_t` | Geometrie |
 | `depth` | `uint8_t` | `PixelDepth`-Wert |
 | `reserved` | `uint8_t[11]` | — |
@@ -564,8 +566,15 @@ nacheinander mehrere Dateien öffnen und schließen.
 | `std::string filePath()` | Container-Pfad; leer, bis eine Sitzung geöffnet wurde |
 | `uint64_t framesSaved()` | Angehängte Frames |
 | `uint64_t framesDropped()` | Verlorene oder zerrissene Frames |
+| `uint64_t framesTorn()` | Davon zerrissen: in der Datei, mit `kFlagTorn` markiert |
 | `bool hasError()` | Ein Öffnen oder Schreiben ist fehlgeschlagen |
-| `WriteStats writeStats()` | Schreibzeiten der zuletzt geschlossenen Datei (seit 2.2.1); alles 0 ohne `Config::writeStats` oder bevor eine Datei geschlossen wurde. Felder: `framesSaved`, `framesDropped`, `meanNs`, `stdNs` (Population), `minNs`, `maxNs` je `writev()` eines Frames, `closeNs` für `fsync()` + `close()` |
+| `WriteStats writeStats()` | Schreibzeiten der zuletzt geschlossenen Datei (seit 2.2.1); alles 0 ohne `Config::writeStats` oder bevor eine Datei geschlossen wurde. Felder: `framesSaved`, `framesDropped`, `framesTorn`, `meanNs`, `stdNs` (Population), `minNs`, `maxNs` je `writev()` eines Frames, `closeNs` für `fsync()` + `close()` |
+
+**Für Tests:** `hik::testing::setStreamWriteHook(hook, ctx)` installiert eine Funktion, die jeder
+Writer nach dem `writev()` eines Frames und vor der Prüfung mit `stillValid()` aufruft. Damit
+lässt sich ein zerrissener Datensatz gezielt erzeugen
+(`core/tests/test_ringbuffer_stream.cpp`). Ohne Hook (Standard: `nullptr`) kostet das einen
+Pointer-Load je Frame.
 
 ### Ablauf
 
@@ -584,9 +593,17 @@ nacheinander mehrere Dateien öffnen und schließen.
    schreibt `UC2_FrameHeader` plus Payload mit **einem** `writev()` direkt aus dem Slot. Er
    reagiert auf Signale und fragt zusätzlich alle 50 ms nach. Mit `Config::writeStats` misst er
    die Dauer jedes erfolgreichen `writev()` (Mittelwert und Streuung nach Welford, dazu min/max).
+   - **Zerrissener Datensatz:** Zeigt `stillValid()` nach dem `writev()`, dass der Producer den
+     Slot inzwischen recycelt hat, bleibt der Datensatz in der Datei. Der Writer setzt dann
+     `kFlagTorn` und schreibt nur das `flags`-Feld per `pwrite()` an seine Stelle nach. Dafür
+     merkt er sich die Dateiposition jedes Datensatzes. Die Schreibposition der Datei ändert sich
+     dadurch nicht (kein `O_APPEND`).
+   - **Verlustmeldung:** Den ersten verlorenen Frame einer Datei, zerrissen oder schon weg,
+     meldet er sofort als WARN. Danach fasst er höchstens alle 5 s zusammen: Anzahl, davon
+     zerrissen, erste und letzte Sequenz. Den Rest meldet `onSessionEnd`.
 4. **`onSessionEnd`** hält das Ende fest (`m_stopAt = framesWritten()`), stoppt den Writer, der
-   die ausstehenden Frames bis dorthin schreibt, meldet den Consumer ab, ruft `fsync` auf und
-   schließt die Datei. Mit `Config::writeStats` misst er `fsync` + `close` und schreibt die
+   die ausstehenden Frames bis dorthin schreibt, meldet den Consumer ab, gibt die letzte
+   Verlust-Zusammenfassung aus, ruft `fsync` auf und schließt die Datei. Mit `Config::writeStats` misst er `fsync` + `close` und schreibt die
    Sidecar mit dem Block `writeStats` neu. Das feste Ende ist nötig, weil bei `stopStreaming()` der Producer weiterläuft:
    ein Writer, der bis zur aktuellen Spitze nachholt, würde nie fertig.
 
@@ -608,7 +625,9 @@ Hinweise für Programme, die diese Dateien lesen:
   der Writer ihn erreichte, wird er nicht geschrieben, als `dropped` gezählt und bestätigt.
 - Ein Datensatz kann **zerrissen** sein (nur unter `Overwrite`). Hat der Producer den Slot
   während des `writev()` recycelt, steht der Datensatz trotzdem in der Datei, wird aber als
-  `dropped` gezählt. Der Header-Eintrag `flags` zeigt das nicht an.
+  `dropped` gezählt. Seit 2.4.0 trägt sein `flags` dann `kFlagTorn` (`1<<4`). Ältere Dateien
+  markieren ihn nicht. Das Format bleibt Version 1, denn ein Leser, der das Bit nicht kennt,
+  liest die Datei unverändert.
 - Die Payload-Länge steht pro Datensatz in `UC2_FrameHeader::nbytes`.
 
 ### JSON-Sidecar (`.json`, gleicher Basisname)
@@ -627,6 +646,7 @@ optional behandeln.
 | Feld in `writeStats` | Bedeutung |
 |---|---|
 | `framesSaved`, `framesDropped` | wie `framesSaved()`/`framesDropped()` |
+| `framesTorn` | wie `framesTorn()`: Teil von `framesDropped`, in der Datei mit `kFlagTorn` (seit 2.4.0) |
 | `frameWriteMeanNs`, `frameWriteStdNs` | Mittelwert und Standardabweichung (Population) der Dauer eines `writev()` (Frame-Header + Payload), gerundet auf ns |
 | `frameWriteMinNs`, `frameWriteMaxNs` | kürzestes und längstes `writev()` |
 | `closeNs` | `fsync()` + `close()` am Ende: was der Page Cache noch nicht auf die Platte gebracht hatte |

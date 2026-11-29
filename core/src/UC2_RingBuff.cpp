@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstddef>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -307,6 +308,41 @@ bool writevAll(int fd, struct iovec* iov, int count)
     }
     return true;
 }
+
+/// Write @p len bytes at file offset @p offset (the file position stays where it
+/// is), tolerating short writes and EINTR.
+bool pwriteAll(int fd, const void* data, size_t len, off_t offset)
+{
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    while (len > 0)
+    {
+        const ssize_t n = ::pwrite(fd, p, len, offset);
+        if (n < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            return false;
+        }
+        if (n == 0)
+        {
+            return false;   // no progress possible
+        }
+        p      += n;
+        len    -= static_cast<size_t>(n);
+        offset += n;
+    }
+    return true;
+}
+
+/// How often FileStreamSink summarises the frames it lost, after the first one.
+const int64_t kLossReportIntervalNs = 5000000000ll;
+
+/// testing::setStreamWriteHook(); the context is stored before the hook, so a
+/// writer that sees the hook also sees its context.
+std::atomic<testing::StreamWriteHook> g_streamWriteHook{nullptr};
+std::atomic<void*>                    g_streamWriteHookCtx{nullptr};
 
 extern "C" {
 
@@ -1781,6 +1817,7 @@ FileStreamSink::FileStreamSink(RingBuffer& owner, const std::string& dirPath)
     , m_dirPath(dirPath)
     , m_saved(0)
     , m_dropped(0)
+    , m_torn(0)
     , m_error(false)
 {
 }
@@ -1830,7 +1867,11 @@ int FileStreamSink::onSessionStart(const UC2_SessionHeader& header)
     // The counters describe the file about to be opened, not an earlier one.
     m_saved.store(0);
     m_dropped.store(0);
+    m_torn.store(0);
     m_error.store(false);
+    m_lossReported = false;
+    m_lossCount    = 0;
+    m_lossTorn     = 0;
     // Write timing for this file; the writer thread is not running yet.
     m_timed     = m_owner.m_cfg.writeStats;
     m_header    = header;
@@ -1898,6 +1939,7 @@ int FileStreamSink::onSessionStart(const UC2_SessionHeader& header)
         m_error.store(true);
         return -1;
     }
+    m_fileBytes = sizeof(UC2_SessionHeader);
 
     if (!writeSidecar(header))
     {
@@ -1966,6 +2008,7 @@ void FileStreamSink::onSessionEnd()
 
     if (m_fd >= 0)
     {
+        reportLosses();   // the writer has been joined: the rest of its summary
         const int64_t closeStart = monotonicNs();
         ::fsync(m_fd);
         ::close(m_fd);
@@ -1973,13 +2016,15 @@ void FileStreamSink::onSessionEnd()
         m_fd = -1;
         INFO("FileStreamSink: closed " + m_filePath + " after "
              + std::to_string(m_saved.load()) + " frames ("
-             + std::to_string(m_dropped.load()) + " dropped)");
+             + std::to_string(m_dropped.load()) + " dropped, "
+             + std::to_string(m_torn.load()) + " of them torn)");
         if (m_timed)
         {
             // The writer has been joined: its sums are final and ours to read.
             WriteStats s;
             s.framesSaved   = m_saved.load();
             s.framesDropped = m_dropped.load();
+            s.framesTorn    = m_torn.load();
             s.meanNs        = m_writeMean;
             s.stdNs         = m_writes != 0 ? std::sqrt(m_writeM2 / static_cast<double>(m_writes)) : 0.0;
             s.minNs         = m_writeMin;
@@ -2041,26 +2086,49 @@ void FileStreamSink::writerLoop()
 
                 // One syscall for header plus payload, straight out of the ring
                 // slot: no staging copy anywhere on the way to the file.
+                const uint64_t recordOffset = m_fileBytes;
                 const int64_t writeStart = m_timed ? monotonicNs() : 0;
                 bool ok = writevAll(m_fd, iov, 2);
                 const int64_t writeNs = m_timed ? monotonicNs() - writeStart : 0;
-                if (!ok)
+                if (ok)
                 {
+                    m_fileBytes += sizeof(fh) + fh.nbytes;
+                    if (const testing::StreamWriteHook hook = g_streamWriteHook.load(std::memory_order_acquire))
+                    {
+                        hook(g_streamWriteHookCtx.load(std::memory_order_relaxed), m_cursor);
+                    }
+                }
+                else
+                {
+                    const int errnum = errno;
+                    // A partial write moved the file position: the next record starts there.
+                    const off_t pos = ::lseek(m_fd, 0, SEEK_CUR);
+                    if (pos >= 0)
+                    {
+                        m_fileBytes = static_cast<uint64_t>(pos);
+                    }
                     ERR("FileStreamSink: write failed for frame " + std::to_string(m_cursor)
-                        + ": " + std::strerror(errno));
+                        + ": " + std::strerror(errnum));
                     m_error.store(true);
                 }
-                else if (!h.stillValid())
+                if (ok && !h.stillValid())
                 {
                     // The producer recycled the slot while we were writing it,
                     // so the record on disk may be a mix of two frames. Only
-                    // reachable under FullPolicy::Overwrite.
-                    WARN("FileStreamSink: frame " + std::to_string(m_cursor)
-                         + " was recycled while being written - record may be torn");
-                    m_dropped.fetch_add(1, std::memory_order_relaxed);
+                    // reachable under FullPolicy::Overwrite. The record stays,
+                    // marked in its header, so a reader can tell it apart.
+                    fh.flags |= kFlagTorn;
+                    if (!pwriteAll(m_fd, &fh.flags, sizeof(fh.flags),
+                                   static_cast<off_t>(recordOffset + offsetof(UC2_FrameHeader, flags))))
+                    {
+                        ERR("FileStreamSink: cannot mark frame " + std::to_string(m_cursor)
+                            + " as torn: " + std::strerror(errno));
+                        m_error.store(true);
+                    }
+                    noteLoss(m_cursor, true);
                     ok = false;
                 }
-                else
+                else if (ok)
                 {
                     m_saved.fetch_add(1, std::memory_order_relaxed);
                     if (m_timed)
@@ -2081,7 +2149,7 @@ void FileStreamSink::writerLoop()
             {
                 // The frame was gone before we got to it. Acknowledge it anyway,
                 // otherwise a Wait-mode producer would block on it for ever.
-                m_dropped.fetch_add(1, std::memory_order_relaxed);
+                noteLoss(m_cursor, false);
                 m_owner.acknowledge(m_consumer, m_cursor);
             }
             ++m_cursor;
@@ -2092,6 +2160,59 @@ void FileStreamSink::writerLoop()
             break;
         }
     }
+}
+
+void FileStreamSink::noteLoss(uint64_t sequence, bool torn)
+{
+    m_dropped.fetch_add(1, std::memory_order_relaxed);
+    if (torn)
+    {
+        m_torn.fetch_add(1, std::memory_order_relaxed);
+    }
+    const int64_t now = monotonicNs();
+    if (!m_lossReported)
+    {
+        // The first loss of this file at once, so the moment it starts is in the log.
+        m_lossReported = true;
+        m_lossSinceNs  = now;
+        WARN("FileStreamSink: the writer is falling behind the camera - frame " + std::to_string(sequence)
+             + (torn ? " was recycled while being written (marked torn in the file)"
+                     : " was gone before it could be saved")
+             + "; further losses are summarised every "
+             + std::to_string(kLossReportIntervalNs / 1000000000ll) + " s");
+        return;
+    }
+    if (m_lossCount == 0)
+    {
+        m_lossFirst = sequence;
+    }
+    m_lossLast = sequence;
+    ++m_lossCount;
+    if (torn)
+    {
+        ++m_lossTorn;
+    }
+    if (now - m_lossSinceNs >= kLossReportIntervalNs)
+    {
+        reportLosses();
+    }
+}
+
+void FileStreamSink::reportLosses()
+{
+    const int64_t now = monotonicNs();
+    if (m_lossCount != 0)
+    {
+        char window[32];
+        std::snprintf(window, sizeof(window), "%.1f", static_cast<double>(now - m_lossSinceNs) / 1e9);
+        WARN("FileStreamSink: " + std::to_string(m_lossCount) + " more frames lost in the last "
+             + window + " s (frames " + std::to_string(m_lossFirst) + "-" + std::to_string(m_lossLast) + ")"
+             + (m_lossTorn != 0 ? ", " + std::to_string(m_lossTorn) + " of them torn (marked in the file)"
+                                : std::string()));
+    }
+    m_lossSinceNs = now;
+    m_lossCount   = 0;
+    m_lossTorn    = 0;
 }
 
 bool FileStreamSink::writeSidecar(const UC2_SessionHeader& header, const WriteStats* stats) const
@@ -2132,6 +2253,7 @@ bool FileStreamSink::writeSidecar(const UC2_SessionHeader& header, const WriteSt
            << "  \"writeStats\": {\n"
            << "    \"framesSaved\": " << stats->framesSaved << ",\n"
            << "    \"framesDropped\": " << stats->framesDropped << ",\n"
+           << "    \"framesTorn\": " << stats->framesTorn << ",\n"
            << "    \"frameWriteMeanNs\": " << std::llround(stats->meanNs) << ",\n"
            << "    \"frameWriteStdNs\": " << std::llround(stats->stdNs) << ",\n"
            << "    \"frameWriteMinNs\": " << stats->minNs << ",\n"
@@ -2171,6 +2293,7 @@ std::string FileStreamSink::filePath() const
 
 uint64_t FileStreamSink::framesSaved() const   { return m_saved.load(std::memory_order_relaxed); }
 uint64_t FileStreamSink::framesDropped() const { return m_dropped.load(std::memory_order_relaxed); }
+uint64_t FileStreamSink::framesTorn() const    { return m_torn.load(std::memory_order_relaxed); }
 bool     FileStreamSink::hasError() const      { return m_error.load(std::memory_order_relaxed); }
 
 FileStreamSink::WriteStats FileStreamSink::writeStats() const
@@ -2178,5 +2301,21 @@ FileStreamSink::WriteStats FileStreamSink::writeStats() const
     std::lock_guard<std::mutex> lk(m_mtx);
     return m_lastStats;
 }
+
+namespace testing {
+
+void setStreamWriteHook(StreamWriteHook hook, void* ctx)
+{
+    if (hook == nullptr)
+    {
+        g_streamWriteHook.store(nullptr, std::memory_order_release);   // first: no writer calls it any more
+        g_streamWriteHookCtx.store(nullptr, std::memory_order_relaxed);
+        return;
+    }
+    g_streamWriteHookCtx.store(ctx, std::memory_order_relaxed);
+    g_streamWriteHook.store(hook, std::memory_order_release);          // publishes the context too
+}
+
+} // namespace testing
 
 } // namespace hik

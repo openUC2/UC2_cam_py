@@ -1,6 +1,8 @@
 // Tests for the disk streamer: the on-disk container must be readable without
 // the writer, byte-exact, and complete. Uses a scratch directory under the
 // system temp path; no camera involved.
+#include "hikLog.h"   // before Catch2, which defines INFO/WARN as macros
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <unistd.h>
@@ -10,8 +12,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "UC2_RingBuff.h"
@@ -665,4 +669,212 @@ TEST_CASE("FileStreamSink::writeStats reports the last closed file", "[ring][str
     CHECK(jsonInt(text, "framesSaved") == 7);
     CHECK(jsonInt(text, "frameWriteMinNs") == s.minNs);
     CHECK(jsonInt(text, "frameWriteMaxNs") == s.maxNs);
+}
+
+// --- torn records and the loss report -------------------------------------------
+
+namespace {
+
+/// Makes the writer find its slot recycled: when it has written frame `trigger`,
+/// the hook commits `extra` more frames from the writer thread. It first waits
+/// until the test thread has finished producing, so there is never a second
+/// producer, and it only reports through atomics (no Catch2 assertions off the
+/// test thread).
+struct Recycler
+{
+    RingBuffer*       rb      = nullptr;
+    uint64_t          trigger = 1;
+    uint64_t          extra   = 0;
+    std::atomic<bool> produced{false};   ///< the test thread is done writing
+    std::atomic<bool> fired{false};
+    std::atomic<bool> done{false};
+    std::atomic<bool> ok{true};
+
+    static void hook(void* ctx, uint64_t sequence)
+    {
+        Recycler* r = static_cast<Recycler*>(ctx);
+        if (sequence != r->trigger || r->fired.exchange(true))
+        {
+            return;
+        }
+        const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!r->produced.load() && std::chrono::steady_clock::now() < giveUp)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        for (uint64_t i = r->trigger + 1; i <= r->trigger + r->extra; ++i)
+        {
+            const std::vector<uint8_t> src = pattern(i, r->rb->frameBytes());
+            if (!r->rb->writeFrame(src.data(), src.size()))
+            {
+                r->ok.store(false);
+            }
+        }
+        r->done.store(true);
+    }
+
+    /// Wait (on the test thread) until the hook has run.
+    bool waitDone() const
+    {
+        const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!done.load() && std::chrono::steady_clock::now() < giveUp)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return done.load();
+    }
+};
+
+/// Installs the hook for one test and removes it again, also when a REQUIRE fails.
+class HookGuard
+{
+public:
+    explicit HookGuard(Recycler& r) { hik::testing::setStreamWriteHook(&Recycler::hook, &r); }
+    ~HookGuard() { hik::testing::setStreamWriteHook(nullptr, nullptr); }
+    HookGuard(const HookGuard&)            = delete;
+    HookGuard& operator=(const HookGuard&) = delete;
+};
+
+/// The messages of FileStreamSink, collected from every thread.
+struct SinkLog
+{
+    std::mutex                                     mtx;
+    std::vector<std::pair<hik::LogLevel, std::string>> lines;
+
+    static void sink(hik::LogLevel level, const char* msg, void* ctx)
+    {
+        SinkLog* s = static_cast<SinkLog*>(ctx);
+        if (std::strstr(msg, "FileStreamSink") != nullptr)
+        {
+            std::lock_guard<std::mutex> lk(s->mtx);
+            s->lines.emplace_back(level, msg);
+        }
+    }
+
+    std::vector<std::string> at(hik::LogLevel level)
+    {
+        std::lock_guard<std::mutex> lk(mtx);
+        std::vector<std::string> out;
+        for (const auto& l : lines)
+        {
+            if (l.first == level)
+            {
+                out.push_back(l.second);
+            }
+        }
+        return out;
+    }
+};
+
+class LogGuard
+{
+public:
+    explicit LogGuard(SinkLog& s) { hik::setLogSink(&SinkLog::sink, &s); }
+    ~LogGuard() { hik::setLogSink(nullptr, nullptr); }
+    LogGuard(const LogGuard&)            = delete;
+    LogGuard& operator=(const LogGuard&) = delete;
+};
+
+RingBuffer::Config tornConfig()
+{
+    RingBuffer::Config cfg;   // no storage path: the test's own sink is the only writer
+    cfg.slotCount  = 4;
+    cfg.policy     = hik::FullPolicy::Overwrite;
+    cfg.writeStats = true;
+    return cfg;
+}
+
+} // namespace
+
+TEST_CASE("a frame recycled while it is written is marked torn in the file", "[ring][stream]")
+{
+    TempDir dir("torn");
+    RingBuffer rb(tornConfig());
+    REQUIRE(rb.setImageSize(64, 32));
+    REQUIRE(rb.configure());
+    Recycler recycler;   // before the sink: outlives its writer thread
+    recycler.rb    = &rb;
+    recycler.extra = 4;  // frames 2..5 in 4 slots: frame 5 takes slot 1 from frame 1
+    hik::FileStreamSink sink(rb, dir.str());
+    REQUIRE(rb.addSink(sink.ops()));
+    HookGuard hook(recycler);
+
+    REQUIRE(rb.startRecording());
+    writeFrames(rb, 0, 2);
+    recycler.produced.store(true);
+    REQUIRE(recycler.waitDone());
+    CHECK(recycler.ok.load());
+    rb.stopRecording();
+
+    hik::UC2_SessionHeader header{};
+    std::vector<Record> records;
+    REQUIRE(readContainer(sink.filePath(), header, records));
+    REQUIRE(records.size() == 6);
+    for (size_t i = 0; i < records.size(); ++i)
+    {
+        const hik::UC2_FrameHeader& fh = records[i].header;
+        CHECK(fh.sequence == i);
+        CHECK((fh.flags & hik::kFlagSaved) != 0);
+        if (i == 1)
+        {
+            CHECK((fh.flags & hik::kFlagTorn) != 0);
+        }
+        else
+        {
+            CHECK((fh.flags & hik::kFlagTorn) == 0);
+            CHECK(records[i].payload == pattern(fh.sequence, rb.frameBytes()));
+        }
+    }
+
+    CHECK(sink.framesSaved() == 5);
+    CHECK(sink.framesDropped() == 1);
+    CHECK(sink.framesTorn() == 1);
+    CHECK(sink.writeStats().framesTorn == 1);
+    const std::string text = slurp(sidecarOf(sink.filePath()));
+    CHECK(jsonInt(text, "framesSaved") == 5);
+    CHECK(jsonInt(text, "framesDropped") == 1);
+    CHECK(jsonInt(text, "framesTorn") == 1);
+}
+
+TEST_CASE("lost frames are logged once and then summarised", "[ring][stream]")
+{
+    TempDir dir("losslog");
+    RingBuffer rb(tornConfig());
+    REQUIRE(rb.setImageSize(64, 32));
+    REQUIRE(rb.configure());
+    // Frame 1 is torn; of frames 2..13 only the last four are still in the ring
+    // when the writer gets there, so 2..9 are gone.
+    Recycler recycler;   // before the sink: outlives its writer thread
+    recycler.rb    = &rb;
+    recycler.extra = 12;
+    hik::FileStreamSink sink(rb, dir.str());
+    REQUIRE(rb.addSink(sink.ops()));
+    HookGuard hook(recycler);
+    SinkLog log;
+    LogGuard logGuard(log);
+
+    REQUIRE(rb.startRecording());
+    writeFrames(rb, 0, 2);
+    recycler.produced.store(true);
+    REQUIRE(recycler.waitDone());
+    CHECK(recycler.ok.load());
+    rb.stopRecording();
+
+    CHECK(sink.framesSaved() == 5);     // 0 and 10..13
+    CHECK(sink.framesDropped() == 9);   // 1..9
+    CHECK(sink.framesTorn() == 1);
+
+    // Nine losses, two lines: the first at once, the rest summarised when the file closed.
+    const std::vector<std::string> warnings = log.at(hik::LogLevel::Warning);
+    REQUIRE(warnings.size() == 2);
+    CHECK(warnings[0].find("frame 1 was recycled while being written (marked torn in the file)") != std::string::npos);
+    CHECK(warnings[1].find("8 more frames lost in the last") != std::string::npos);
+    CHECK(warnings[1].find("(frames 2-9)") != std::string::npos);
+    CHECK(warnings[1].find("torn") == std::string::npos);   // none of these eight was
+    bool closed = false;
+    for (const std::string& line : log.at(hik::LogLevel::Info))
+    {
+        closed = closed || line.find("after 5 frames (9 dropped, 1 of them torn)") != std::string::npos;
+    }
+    CHECK(closed);
 }

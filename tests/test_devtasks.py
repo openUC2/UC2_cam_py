@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from importlib.metadata import entry_points
 from pathlib import Path
 
@@ -25,6 +26,24 @@ def test_cmake_cache_entries_are_read(tmp_path) -> None:
     cache.write_text("// the cmake that configured the tree\nCMAKE_COMMAND:INTERNAL=/opt/cmake/bin/cmake\n")
     assert uc2_devtasks._cached(cache, "CMAKE_COMMAND", "cmake") == "/opt/cmake/bin/cmake"
     assert uc2_devtasks._cached(cache, "CMAKE_CTEST_COMMAND", "ctest") == "ctest"
+
+
+def test_a_missing_tree_is_configured(tmp_path) -> None:
+    assert uc2_devtasks._configure_command(tmp_path / "CMakeCache.txt") == ["cmake", "--preset", "debug"]
+
+
+def test_a_tree_whose_cmake_is_gone_is_configured_afresh(tmp_path, capsys) -> None:
+    gone = tmp_path / "old-venv" / "bin" / "cmake"     # e.g. the cmake of a .venv uv sync replaced
+    cache = tmp_path / "CMakeCache.txt"
+    cache.write_text(f"CMAKE_COMMAND:INTERNAL={gone}\n")
+    assert uc2_devtasks._configure_command(cache) == ["cmake", "--preset", "debug", "--fresh"]
+    assert str(gone) in capsys.readouterr().out
+
+
+def test_a_tree_whose_cmake_exists_is_only_built(tmp_path) -> None:
+    cache = tmp_path / "CMakeCache.txt"
+    cache.write_text(f"CMAKE_COMMAND:INTERNAL={sys.executable}\n")   # any program that exists
+    assert uc2_devtasks._configure_command(cache) is None
 
 
 def test_the_python_versions_come_from_requires_python() -> None:
