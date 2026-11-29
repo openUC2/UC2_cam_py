@@ -29,6 +29,6 @@ Verweis darauf, weil sie beim Session-Start automatisch geladen wird.
 - **§2 Konventionen** — C++17, `namespace hik`, `hikLog.h` statt `printf`, `-Wall -Wextra`
 - **§3 Fallstricke** — vier Dinge, die beim ersten Kontakt überraschen
 - **§4 Build- und Testbefehle** — die zwei Konfigurationswege, beide müssen funktionieren
-- **§11 Offene Punkte** — was bewusst nicht implementiert ist, plus die Review-Befunde
+- **[openPoints.md](openPoints.md)** — alle offenen Punkte mit Datum und Dringlichkeit
 
 §5–§12 tragen den aktuellen Arbeitsstand (Ring Buffer, CTest-Integration).

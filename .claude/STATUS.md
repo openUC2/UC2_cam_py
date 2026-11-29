@@ -1,21 +1,20 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-11-27 · Branch `main` · HEAD `0eeb9b9` (= `origin/main`; V4L2-Hilfsskript
-committet). `VERSION` = 2.2.2. Uncommittet: `ImgData.to_rgba()` (oberster Eintrag) mit den neuen
-Dateien `core/include/ImageConvert.h`, `core/src/ImageConvert*`, `core/tests/test_image_convert.cpp`,
-`tests/test_to_rgba.py`, dazu Änderungen an Bindings, `_hik.pyi`, `data.py`, CMake, Doku, CHANGELOG,
-`currentPlan.md` und diesem Dokument.
+**Stand:** 2026-11-29 · Branch `main` · HEAD `c649027` (= `origin/main`; `ImgData.to_rgba()`
+committet). `VERSION` = 2.2.2. Uncommittet sind die beiden obersten Einträge:
+`CharacterizePerformance.py` (Umbenennung, `to_rgba`-Messung, ARM-Checkliste §11) und die offenen
+Punkte in [openPoints.md](openPoints.md). Diese Datei ist neu und steht unter `.claude/` in
+`.gitignore`, daher `git add -f`.
 Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
 `v2.2.2` (`390c860`). **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird
 nicht wieder vergeben; die nächste Minor-Version ist 2.4.0.
-**Nächster Schritt:** `to_rgba` vom Nutzer prüfen und committen lassen; der NEON-Pfad läuft erst
-auf dem Pi 5 (ARM-Checkliste §7.1). Danach Teil B des V4L2-Plans (zweiter Eintrag unten), also die
-Integration der USB-Webcam als Vendor „V4L2“. Er wartet auf die ausdrückliche Freigabe des Nutzers. Die
-Geschwindigkeitsmessung (`Examples/MeasureSaveTime.py`) nimmt der
-Nutzer später wieder auf; offen sind dort lange Läufe über die Dirty-Grenze und der Pi 5.
-Offen bleiben §11.2 Punkt 2 (PyCapsule-Hook), die Review-Befunde in §11.3 und die acht Befunde
-der Bewertung [FableEval.md](FableEval.md).
-**Letzte Arbeitsschritte:** `ImgData.to_rgba()` mit SIMD-Kernels (SSE4.1/NEON) umgesetzt. Davor
+**Nächster Schritt:** Teil B des V4L2-Plans, also die Integration der USB-Webcam als Vendor
+„V4L2“ (openPoints.md, Punkt „V4L2-Vendor (USB-Webcam), Teil B“). Er wartet auf die ausdrückliche
+Freigabe des Nutzers.
+**Alle offenen Punkte** stehen mit Datum und Dringlichkeit in [openPoints.md](openPoints.md).
+**Letzte Arbeitsschritte:** `MeasureSaveTime.py` → `CharacterizePerformance.py` mit
+`to_rgba`-Messung. Davor offene Punkte nach `openPoints.md` verschoben. Davor `ImgData.to_rgba()`
+mit SIMD-Kernels (SSE4.1/NEON) umgesetzt. Davor
 USB-Kamera an `/dev/video5` untersucht, `Examples/v4l2_raw_frames.py` geschrieben und den
 V4L2-Vendor geplant. Davor 2.2.2 mit Python 3.12–3.15 und
 `uv run py_versions`, 2.3.0 verworfen. Davor Version 2.3.0 für Python 3.13. Davor Python 3.12 → 3.13, dazu die
@@ -31,9 +30,75 @@ simulierten Bild.
 
 Dieses Dokument ist die einzige Projektdokumentation für Claude-Sessions: §1–§4 sind die
 Dauerinformation (Aufbau, Konventionen, Fallstricke, Buildbefehle), §5–§13 der aktuelle
-Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und §11 lesen.
+Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoints.md) lesen.
 
 ## Umgesetzte Pläne (neueste zuerst)
+
+### `MeasureSaveTime.py` → `CharacterizePerformance.py`: Speichern und `to_rgba` messen, ARM-Checkliste §11 — 2026-11-29
+
+**Implementiert:** ja · **Committet:** nein
+
+- **Plan:** freigegeben 2026-11-29.
+- **Entscheidungen des Nutzers:**
+  - `to_rgba` wird am Kamerabild gemessen, dazu an festen synthetischen Bildern 1920 × 1200.
+  - „Erwartet“ in der Checkliste: x86-Werte als Referenz, für den Pi 5 eine gekennzeichnete
+    Schätzung.
+- **Umbenannt** mit `mv`, weil `git mv` gesperrt ist:
+  - `Examples/MeasureSaveTime.py` → `Examples/CharacterizePerformance.py`.
+  - `tests/test_measure_save_time.py` → `tests/test_characterize_performance.py`.
+- **Skript:**
+  - Teil A (Speichern) ist unverändert, mit Überschrift.
+  - Teil B (`to_rgba`):
+    - Am letzten Kamerabild: volle Größe, 1/2 und 1/4 Breite, 640 px und `"auto"`.
+    - Synthetisch: Mono16, RGB8 und BayerRG8 jeweils in voller Größe und halber Breite.
+    - Je Fall der Median aus 50 Läufen, SIMD gegen `kernels="scalar"`, dazu eine Zeile
+      `memory copy` als Bandbreitenreferenz.
+  - Neue Optionen: `--rgba-reps` und `--rgba/--no-rgba`.
+  - Ein Lauf dauert auf x86 etwa 13 s.
+- **`data.py`:** `ImgData.to_rgba()` ruft jetzt `_to_rgba_args()` und dann `_hik.to_rgba()`. So
+  rechnet das Skript dasselbe Bild auch skalar um. Das Verhalten ist unverändert.
+- **Tests:** 9 statt 6. Neu: `--no-rgba`, die Kopfzeile mit dem Kernel-Satz und `--rgba-reps 0`
+  wird abgelehnt. Alle laufen mit `--rgba-reps 2`.
+- **Doku:**
+  - ARM-Checkliste: neues §11 (Befehle für SD-Karte, SSD, langer Lauf mit 3000 Bildern und
+    `--simulated`; „Erwartet“ für x86 und Pi 5; „Sonst“). Aus §11 „Ergebnis“ wird §12, dazu eine
+    Tabellenzeile und ein Verweis aus §7.1.
+  - Außerdem README, Schnittstellen-Doku §7.5, `.gitignore`, CHANGELOG `[Unreleased]` (Changed)
+    und openPoints.
+- **Verifiziert (x86):**
+  - `pytest tests/test_characterize_performance.py tests/test_to_rgba.py`: 82 bestanden,
+    2 übersprungen (HikRobot).
+  - Teil B mit 50 Läufen: Mono16 in voller Größe 0,70 ms (SIMD) gegen 2,15 ms (skalar), RGB8
+    1,95 gegen 6,52 ms, BayerRG8 2,57 gegen 6,95 ms, `memory copy` 0,42 ms.
+  - Nicht geprüft: mit der HikRobot-Kamera (keine angeschlossen) und auf dem Pi.
+
+### Offene Punkte aus STATUS.md nach `.claude/openPoints.md` verschoben — 2026-11-29
+
+**Implementiert:** ja · **Committet:** nein
+
+- **Plan:** freigegeben 2026-11-29 (der Plan-Dialog allein reichte der Auto-Mode-Prüfung wieder
+  nicht; die getippte Freigabe schon).
+- **Entscheidungen des Nutzers:**
+  - Noch offene „Offen“-Zeilen alter Einträge werden übernommen; im Eintrag bleibt ein Verweis.
+  - Die FableEval-Befunde kommen einzeln mit Verweis.
+  - §11.1 bleibt, Erledigtes aus §11 entfällt.
+- **[openPoints.md](openPoints.md):** 30 Punkte, nach Dringlichkeit gegliedert: Hoch 2, Mittel 11,
+  Niedrig 17. Jeder Punkt hat Datum, Dringlichkeit und Quelle.
+- **STATUS.md:**
+  - Kopf und Lesehinweis verweisen auf openPoints.md.
+  - Acht Plan-Einträge: Offenes wird zum Verweis, Erledigtes ist markiert (Tags, Hardware-Läufe
+    2026-11-13/14, Pi §9 und TSan).
+  - §11 heißt „Bekannte, bewusst akzeptierte Einschränkung“. 11.2 und 11.3 sind entfallen.
+  - §13 „Offen / ungeprüft“ ist ein Verweis.
+- **Verweise angepasst:** `.claude/CLAUDE.md`, `Docs/ARM_Checkliste.md` §11, `Todos.md` (eine
+  Zeile).
+- **Abweichungen vom Plan:**
+  - Der Punkt „`preloadRenderLib()` sucht nur `lib/64`/`lib/32`“ entfällt, weil er erledigt ist.
+    Die Funktion nutzt seit 2026-10-25 `sdkLibDir()`.
+  - Es sind 30 Punkte, nicht 32; der Plan hatte sich verzählt.
+  - Als Datum steht 2026-11-29 statt 2026-11-27.
+- **Nicht behoben:** die veralteten Doku-Stellen selbst (README:24, STATUS §4/§5 usw.). Sie sind
+  jetzt ein Punkt in openPoints.md.
 
 ### `ImgData.to_rgba(scale_width)`: RGBA-Anzeigebild in C++ mit SSE4.1- und NEON-Kernels — 2026-11-27
 
@@ -102,12 +167,9 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und §11 lesen.
 - **Beobachtung:** Wer viele Ergebnisse gleichzeitig hält, zahlt für jedes neue Array die
   Seitenfehler frischen Speichers. 50 gehaltene Bilder brauchten 2,1 ms statt 0,8 ms je Bild. Ein
   freigegebenes Ergebnis nutzt glibc beim nächsten Aufruf wieder.
-- **Offen:**
-  - NEON auf dem Pi 5 ausführen ([ARM_Checkliste §7.1](../Docs/ARM_Checkliste.md)).
-  - Optional ein `out=`-Parameter, der einen Puffer wiederverwendet (siehe Beobachtung).
-  - Laut Plan zurückgestellt: YUV422 zu Farbe (mit V4L2 Teil B), AVX2, SIMD für C = 4, SIMD für
-    krumme Horizontalfaktoren, ein Superpixel-Pfad für Bayer.
-  - Das Debug-Fenster könnte `to_rgba` nutzen.
+- **Offen** → [openPoints.md](openPoints.md): „NEON-Pfad von `to_rgba` auf dem Pi 5 ausführen“,
+  „`to_rgba`: Parameter `out=` …“, „`to_rgba`: zurückgestellte Optimierungen“, „Das Debug-Fenster
+  auf `to_rgba` umstellen“; YUV422 im Punkt „V4L2-Vendor, Teil B“.
 
 ### USB-Kamera an /dev/video5: Hilfsskript für Rohbilder (Teil A), Plan für den Vendor „V4L2“ (Teil B) — 2026-11-26
 
@@ -349,9 +411,9 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
   stimmen Text und Ziel überein; geändert hat das 20 Überschriften-Anker. Kein interner Link
   zeigte auf sie; alle 19 internen Links lösen auf. Das Skript dafür lag im Scratchpad: per Diff
   alt → neu die Ziele setzen, die Linktexte nachziehen, die Anker vergleichen.
-- **Nebenbefund, offen:** `ctest -j8` mit angeschlossener Kamera lässt zwei `HikCamera`-Tests
+- **Nebenbefund:** `ctest -j8` mit angeschlossener Kamera lässt zwei `HikCamera`-Tests
   scheitern, weil sie die Kamera gleichzeitig öffnen. Einzeln und über `uv run all_tests`
-  laufen sie. Abhilfe wäre `RESOURCE_LOCK` in CTest; nicht umgesetzt.
+  laufen sie. → [openPoints.md](openPoints.md): „`ctest -j8` mit Kamera: `RESOURCE_LOCK` …“.
 - **Tests:**
   - Catch2 +4: `[ring][stream]` +3 (ohne Schalter kein Block; mit Schalter Block erst beim
     Schließen; `FileStreamSink::writeStats()` als eigener Sink), `[worker]` +1 (über den
@@ -370,8 +432,9 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
     und TSan: alle grün.
   - `uvx ruff check python/ tests/ tools/ Examples/ Analysis/`: sauber.
   - Verweisprüfung `RingBuff_REF.md`: alle 29 Header- und 7 cpp-Verweise treffen, Text = Ziel.
-- **Offen (Nutzer):** Commit, Tag `v2.3.0`; ein Lauf auf dem Pi 5 (SD-Karte bzw. SSD) wäre die
-  eigentlich interessante Messung.
+- **Offen (Nutzer):** ~~Commit, Tag `v2.3.0`~~ — erledigt als 2.2.1 und 2.2.2 (2.3.0 verworfen).
+  Der Lauf auf dem Pi 5 (SD-Karte bzw. SSD) → [openPoints.md](openPoints.md): „Speichermessung:
+  lange Läufe und Pi 5“.
 
 ### Neue Bilder ohne Polling: `wait_for_image()` und `set_image_callback()` — Version 2.2.0 — 2026-11-13
 
@@ -454,8 +517,9 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
 - **Nebenbefund:** Im ersten `ctest`-Lauf brauchte `ImageWindow construction is safe and
   self-consistent` 298 s; in allen späteren Läufen 0,01 s. Vermutlich hing die Verbindung zum
   X-Server kurz; mit dieser Änderung hat der Test nichts zu tun.
-- **Offen (Nutzer):** Commit, Tag `v2.2.0`; `pytest -m hardware` mit Kamera; optional der
-  Pi-Lauf (Checkliste §8, TSan mit `kernel8.img`).
+- **Offen (Nutzer):** ~~Commit, Tag `v2.2.0`; `pytest -m hardware` mit Kamera; optional der
+  Pi-Lauf (Checkliste §8, TSan mit `kernel8.img`)~~ — erledigt: Tag auf `origin`, Hardware-Tests
+  an der MV-CA023-10UM am 2026-11-13/14, TSan auf dem Pi 2026-11-13.
 
 ### Bewertung des Pakets: `.claude/FableEval.md` — 2026-11-13
 
@@ -635,7 +699,8 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
   (§11.2 Punkt 6).
   - ~~TSan mit `kernel8.img` laufen lassen~~ — laut Nutzer erledigt, mit 2.1.2.
   - ~~Mit dem offiziellen 27-W-Netzteil prüfen, ob `max_current` 5000 zeigt, und §6 mit Last
-    sowie §9 wiederholen~~ — ob das geschehen ist, ist hier nicht festgehalten.
+    sowie §9 wiederholen~~ — ob das geschehen ist, ist nicht festgehalten →
+    [openPoints.md](openPoints.md): „ARM-Checkliste: Reste“.
 
 ### Seqlock-Fences für ARM + Checkliste für den ersten Pi-Lauf — Version 2.1.1 — 2026-10-30
 
@@ -746,8 +811,8 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
   - `uv run all_tests` → C++ 138/138, Python 207 passed / 22 skipped; ruff sauber (auch
     `Examples/`), Pyright 0 Fehler.
 - **Offen (Nutzer):**
-  - Eine Export-Datei in Fiji öffnen (Bio-Formats, „Display OME-XML metadata“).
-  - Tag `v2.1.0` pushen (`git push origin v2.1.0`).
+  - Eine Export-Datei in Fiji öffnen → [openPoints.md](openPoints.md): „Sichtprüfungen von Hand“.
+  - ~~Tag `v2.1.0` pushen (`git push origin v2.1.0`)~~ — erledigt, der Tag liegt auf `origin`.
 
 ### `ImgData.data` immer 3D `(H, W, C)` — Version 2.0.0 — 2026-10-28
 
@@ -1032,7 +1097,8 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
   - Gemessen bei 1920×1200 (x86): Mono16 und Mono8 halten 10 und 30 fps, im Kamera-Prozess wie
     im Hauptprozess.
 - **Offen (Nutzer):** `uv run main` mit Debugfenster von Hand ansehen (Rauschen sichtbar?);
-  Laufzeit auf dem Pi 5 (Display-Test bei 1920×1200).
+  Laufzeit auf dem Pi 5 (Display-Test bei 1920×1200) → [openPoints.md](openPoints.md):
+  „Sichtprüfungen von Hand“.
 
 ### Jede Kamera in einem eigenen Prozess (`uc2_cam_worker`), Ring Buffer in Shared Memory — 2026-10-27
 
@@ -1114,9 +1180,11 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
   Fix-Vorschlag: die Marke an der Grenze vorbei einreihen oder bei voller Queue die älteste
   Meldung verwerfen.
 - **Offen (Nutzer):**
-  - HikRobot im Kamera-Prozess an der Hardware (`uv run py_tests -m hardware`, GigE und USB3,
-    Enumeration im Hauptprozess bei geöffneter Kamera), aarch64.
-  - VS Code „Debug C++“ erreicht den Kamera-Code nicht mehr (→ README, Todos.md).
+  - HikRobot im Kamera-Prozess an der Hardware: USB3 (x86, 2026-11-13/14) und aarch64 (Pi,
+    Checkliste §9) erledigt. GigE und die Enumeration bei geöffneter Kamera →
+    [openPoints.md](openPoints.md): „Hardware-Prüfungen, die noch nicht belegt sind“.
+  - VS Code „Debug C++“ erreicht den Kamera-Code nicht mehr → [openPoints.md](openPoints.md):
+    „VS Code „Debug C++“ erreicht den Kamera-Code nicht“.
 
 ### HikRobot-SDK im Projekt (`External/hik/MVS`), unabhängig von `/opt/MVS`; SDK 4.7 → 4.9 — 2026-10-25
 
@@ -1147,7 +1215,8 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
 - Verifikation: `uv run all_tests` normal **und** mit sauberer Umgebung → C++ 109/109, Python 151
   passed / 21 skipped · `build/core` 105/105 · TSan 109/109 · `/proc/self/maps` ohne `/opt/MVS`,
   alle 10 Plug-ins aus `_mvs` · CMake-Fehlermeldung bei fehlendem SDK geprüft.
-  **Offen (Nutzer):** Kamera mit SDK 4.9, aarch64 auf dem Pi.
+  **Offen (Nutzer):** ~~Kamera mit SDK 4.9, aarch64 auf dem Pi~~ — erledigt: x86 an der
+  MV-CA023-10UM (2026-11-13/14), Pi laut ARM-Checkliste §9 (2026-11-13).
 
 ### Speichern auf Platte zur Laufzeit umschalten — `cam.store_image_data = True/False` — 2026-10-25
 
@@ -1669,7 +1738,12 @@ zu einem eigenen Prozess wird.
 
 ---
 
-## 11. Offene Punkte
+## 11. Bekannte, bewusst akzeptierte Einschränkung
+
+**Offene Punkte** stehen seit 2026-11-29 in [openPoints.md](openPoints.md), mit Datum und
+Dringlichkeit. Die früheren Abschnitte 11.2 (nächste Schritte am Ring Buffer) und 11.3 (Befunde des
+Reviews vom 2026-09-03) sind dorthin gewandert; ihre erledigten Zeilen sind entfallen. Verweise wie
+„§11.2 Punkt 6“ in älteren Einträgen meinen den Stand davor (git, bis `c649027`).
 
 ### 11.1 Bekannte, bewusst akzeptierte Einschränkung
 
@@ -1684,66 +1758,6 @@ weil der Producer einen noch nicht quittierten Slot nicht anfasst.
 
 Wer garantiert konsistente Bytes ohne Nachprüfung braucht: `FullPolicy::Wait` + Consumer
 registrieren.
-
-### 11.2 Nächste Schritte am Ring Buffer
-
-1. ~~**pybind11-Anbindung**~~ — **erledigt 2026-10-18** (§13): `ImageHandle` hält Slot + Ring.
-2. **PyCapsule-Hook** — `UC2_SinkOps` ist dafür fertig; `destroy` ist die Stelle für den
-   Capsule-Destruktor. Noch keine Implementierung vorhanden.
-3. ~~**Verdrahtung mit der Kamera**~~ — **erledigt 2026-10-18** (§13): `CameraBase::deliverFrame`;
-   `FrameGrabber` entfällt.
-4. ~~**Multi-Prozess**~~ — **erledigt 2026-10-27** (Eintrag oben): memfd statt `shm_open`, also
-   keine Namen und nichts aufzuräumen nach einem Absturz; futex statt `PTHREAD_PROCESS_SHARED`.
-5. ~~**README**~~ — **erledigt 2026-10-18**.
-6. ~~**ARM-Lauf**~~ — **geschlossen 2026-11-13 durch den Nutzer**. Er hat
-   [Docs/ARM_Checkliste.md](../Docs/ARM_Checkliste.md) auf dem Pi 5 abgearbeitet, zuletzt §8 mit
-   TSan und `kernel8.img` unter 2.1.2.
-   - **Nicht ausgeführt:**
-     - §10, zweiter Befehl: der Export der Aufnahmen aus §9 (`export_recordings.py /mnt/ssd/uc2`).
-       `--demo` lief.
-     - §11: Systemdaten und Ergebnistabelle. Die Tabelle in der Checkliste bleibt deshalb leer.
-   - **Festgehalten** (Einträge 2026-11-12):
-     - §6 und die Gegenprobe auf `v2.1.0`: keine Umordnung.
-     - ASan grün mit dem Standard-Kernel.
-     - Das Netzteil handelte nur 900 mA aus (`max_current`).
-     - Die Einzelergebnisse des TSan-Laufs mit 2.1.2 (Summenzeile, Wiederholungen von #91)
-       hat der Nutzer nicht übermittelt.
-7. ~~**Wackelnder Test unter TSan**~~ — **erledigt 2026-11-13 mit Version 2.1.2** (oberster
-   Eintrag): #91 scheitert jetzt in 0 von 200 Läufen, unter TSan wie im Debug-Build.
-   Vorgeschichte: „stopStreaming finishes although the producer keeps writing“
-   (`test_ringbuffer_stream.cpp:515`) scheiterte im `tsan`-Build in etwa 25 % der Läufe,
-   im `debug`-Build in etwa 1 %.
-   - **Berichtigt 2026-11-12:** Es ist **kein** Timing-Problem des Tests. Ursache ist ein echter
-     Fehler im Wait-Modus.
-     - `registerConsumer()` schaltet den Eintrag aktiv, bevor `ackSequence` gesetzt ist, und weckt
-       den Producer danach nicht.
-     - Der Producer schläft dann mit veraltetem Startwert bis zum Timeout oder bis
-       `unregisterConsumer()`.
-     - Nachgewiesen mit einer instrumentierten Kopie: Bei „0 frames“ gilt immer
-       `ack = cursor = stopAt`. Mit Wecken: 0 Fehlschläge in 100 TSan-Läufen.
-   - Plan, Fehlerbeschreibung und Fix: [.claude/currentPlan.md](currentPlan.md), Version 2.1.2.
-     Die frühere Idee, auf `streamFramesSaved() > 0` zu warten, hätte den Fehler verdeckt und ist
-     verworfen.
-   - Am Stand `2fdc842` gemessen: 28/100 unter TSan. Auf dem Pi 5 trat es ebenfalls auf.
-
-### 11.3 Aus dem Code-Review vom 2026-09-03 weiterhin offen
-
-Das vorige STATUS.md war ein reines Review (Commit `64c711c`). Bis auf den erledigten
-CTest-Punkt sind dessen Befunde **unverändert offen** — am Altcode wurde nichts geändert:
-
-| Prio | Befund | Bemerkung |
-|---|---|---|
-| ~~P1~~ | ~~Zero-Copy-Lebensdauer (numpy-Array mit No-Op-Capsule)~~ | **erledigt 2026-10-18**: View-Basis ist ein `ImageHandle`, das Slot und `shared_ptr<RingBuffer>` hält |
-| **P2** | `CaptureApp.cpp:158-163` — `getchar()`-Thread hängt ohne Terminal-stdin dauerhaft, bei freigegebenem GIL | trifft `run_connection_test(frames=0)` |
-| **P2** | `ImageWindow.cpp:49-57` — `XNextEvent` ohne Timeout, Konstruktor kann endlos hängen | Headless-Fallback greift hier nicht |
-| ~~P3~~ | ~~`FrameGrabber::setRoi()` verwirft den Rückgabewert von `start()`~~ | **entfällt 2026-10-18**: `FrameGrabber` entfernt; `CameraBase::changeGeometry` meldet den Neustart korrekt |
-| ~~P3~~ | ~~Root-`CMakeLists.txt` ruft kein `enable_testing()`~~ | **erledigt 2026-09-23**, siehe §12 |
-| ~~P4~~ | ~~`CaptureApp.cpp`: 4× `fprintf(stderr,…)`~~ | **erledigt 2026-10-18** (auf `ERR`/`WARN` umgestellt) |
-| ~~P4~~ | ~~`FrameGrabber.h`: `#endif`-Kommentar~~ | **entfällt** (Datei entfernt) |
-| **P4** | `LICENSE` fehlt, `pyproject.toml:11` deklariert aber MIT | Todo „soll MIT bleiben?" offen |
-| ~~P4~~ | ~~`CMakeLists.txt:10` setzt `HIK_BUILD_APP` mit `CACHE … FORCE`~~ | **erledigt 2026-09-24**: `HIK_BUILD_APP` entfällt, `HikStandAlone` liegt unter `Examples/` (Schalter `HIK_BUILD_EXAMPLES`, im Wheel OFF) |
-| **P4** | keine CI (`.github/` fehlt) | die 78 Tests liefen bisher nur lokal |
-| ~~P3~~ | ~~`_logging.flush()` gibt sporadisch `False` (2 s gewartet): die Flush-Marke wird verworfen, wenn die Log-Queue voll ist (`queueSink`, 10 000 Einträge)~~ | **erledigt 2026-10-27**: `_hik._emit_flush_marker()` reiht die Marke am Limit vorbei ein; Test `test_flush_survives_a_full_log_queue` |
 
 ---
 
@@ -1822,12 +1836,8 @@ Korrekturen/Ergänzungen).
 
 ### Offen / ungeprüft
 
-- **Ohne Kamera nicht prüfbar** — vom Nutzer mit `pytest -m hardware` zu verifizieren:
-  HikRobot-Knotennamen und Einheiten, Binning-Enum-Werte (= Faktor angenommen),
-  `SensorWidth`/`SensorHeight`, Pixelformat-Umstellung, Auswahl per Seriennummer,
-  Reihenfolge `list_devices(connection_type)` = Index.
-- `hikrobot.MODELS` ist leer → `pixel_pitch_um` = None, bis Datenblattwerte eingetragen sind.
-- Trigger nur Platzhalter; Geräte-Zeitstempel (Belichtung) nicht erfasst; `lost_packets`
-  nicht mehr exponiert; C++-Logs ohne Kamerabezug (mehrere Kameras → letzter Logger).
-- `MvsCamera.cpp: preloadRenderLib()` sucht den Renderer nur unter `lib/64` bzw. `lib/32`
-  (betrifft auf dem Pi nur die SDK-Vorschau in `run_connection_test`).
+Seit 2026-11-29 in [openPoints.md](openPoints.md): „Hardware-Prüfungen, die noch nicht belegt
+sind“, „`hikrobot.MODELS` ist leer“, „Trigger ist nur ein Platzhalter“, „Geräte-Zeitstempel und
+`lost_packets` fehlen“, „C++-Logs ohne Kamerabezug …“. Erledigt und deshalb entfallen:
+`preloadRenderLib()` lädt den Renderer seit 2026-10-25 aus dem Ordner des geladenen SDK
+(`sdkLibDir()`, also auch `lib/aarch64`).

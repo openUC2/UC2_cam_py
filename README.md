@@ -52,7 +52,7 @@ UC2_cam_py/
 │   ├── RingBuffExample.cpp   #   ring-buffer walkthrough with simulated frames
 │   ├── export_recordings.py  #   Python: export recordings as OME-TIFF and read them back
 │   ├── newest_image.py       #   Python: the newest image by polling, waiting or callback
-│   ├── MeasureSaveTime.py    #   Python: disk write time and readout time per image (HikRobot camera)
+│   ├── CharacterizePerformance.py # Python: saving (write/readout per image) and to_rgba timing
 │   └── v4l2_raw_frames.py    #   Python: raw frames of a V4L2 camera (USB webcam), without the package
 ├── bindings/
 │   └── hik_py.cpp            # pybind11 module (_hik), low level
@@ -278,14 +278,19 @@ All three ways, with the simulated camera:
 uv run python Examples/newest_image.py
 ```
 
-How long writing each image to disk takes, and reading it out, is measured by
-`Examples/MeasureSaveTime.py` with the first connected HikRobot camera. It records with
-`start(write_stats=True)` and prints mean, std, min and max
-([interface spec §7.5](Docs/UC2_cam_py_interface.md#75-recording)):
+How fast a machine is with a camera is measured by `Examples/CharacterizePerformance.py`,
+with the first connected HikRobot camera (or `--simulated`). It measures two things:
+
+- **Saving.** It records with `start(write_stats=True)` and prints mean, std, min and max of the
+  disk write and the readout per image
+  ([interface spec §7.5](Docs/UC2_cam_py_interface.md#75-recording)).
+- **Display conversion.** It times `ImgData.to_rgba()`, SIMD against scalar, on the camera's last
+  image and on fixed synthetic 1920 x 1200 images ([§7.11](Docs/UC2_cam_py_interface.md#711-display-images-imgdatato_rgba)).
 
 ```bash
-uv run python Examples/MeasureSaveTime.py             # 100 images to ./Examples/SampleData.uc2rb
-uv run python Examples/MeasureSaveTime.py --help      # images, buffer size, target, debug window
+uv run python Examples/CharacterizePerformance.py             # 100 images to ./Examples/SampleData.uc2rb
+uv run python Examples/CharacterizePerformance.py --no-rgba   # saving only, e.g. a long run with --images 3000
+uv run python Examples/CharacterizePerformance.py --help      # images, buffer size, target, to_rgba runs
 ```
 
 Raw frames of a V4L2 camera (a USB webcam, also on a Raspberry Pi) are saved by

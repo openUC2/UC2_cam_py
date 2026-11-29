@@ -1,19 +1,31 @@
-"""How long does writing one image to disk take - and reading it out of the camera?
+"""How fast is this machine with a camera: saving images, and converting them for display?
 
-    uv run python Examples/MeasureSaveTime.py            # the defaults below
-    uv run python Examples/MeasureSaveTime.py --help     # all options
+    uv run python Examples/CharacterizePerformance.py            # the defaults below
+    uv run python Examples/CharacterizePerformance.py --help     # all options
 
-Opens the first connected HikRobot camera, records NUM_IMAGES images to disk with
-the package's own disk writer (``start(write_stats=True)``) and prints mean, std,
-min and max of
+Opens the first connected HikRobot camera (``--simulated``: the simulated one) and measures two
+things.
 
-- write per image: the writer's ``writev()`` of frame header plus pixels,
-- readout per image: ``time_after_ns - time_before_ns``, the copy from the SDK
-  buffer into the ring slot,
-- frame interval: the time between two images reaching the host,
+A. Saving. Records NUM_IMAGES images to disk with the package's own disk writer
+   (``start(write_stats=True)``) and prints mean, std, min and max of
 
-plus the final ``fsync()`` and the throughput. The recording ends up in
-OUTPUT_FILE, its metadata (with the write statistics) next to it as ``.json``.
+   - write per image: the writer's ``writev()`` of frame header plus pixels,
+   - readout per image: ``time_after_ns - time_before_ns``, the copy from the SDK
+     buffer into the ring slot,
+   - frame interval: the time between two images reaching the host,
+
+   plus the final ``fsync()`` and the throughput. The recording ends up in OUTPUT_FILE,
+   its metadata (with the write statistics) next to it as ``.json``.
+
+B. Display conversion. Times ``ImgData.to_rgba`` (C++, SSE4.1 on x86-64, NEON on aarch64)
+   against its scalar reference kernels, median of RGBA_REPS runs each:
+
+   - on the last recorded image, in the camera's own format and size, at full size, half and
+     quarter width, 640 px and with ``value_range="auto"``;
+   - on synthetic 1920 x 1200 images (Mono16, RGB8, BayerRG8) that are the same on every
+     machine, at full size and half width.
+
+   ``--no-rgba`` skips this part, e.g. for a long saving run.
 """
 
 from __future__ import annotations
@@ -22,15 +34,19 @@ import argparse
 import json
 import os
 import shutil
+import statistics
 import sys
 import tempfile
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 import uc2_cam_py
-from uc2_cam_py import _uc2rb
+from uc2_cam_py import ImgData, _hik, _uc2rb
 
 # ------------------------------------------------------------------ settings
 # The defaults; each can be overridden on the command line (see --help).
@@ -40,24 +56,30 @@ BUFFER_SIZE = 20                                            # slots in the ring 
 OUTPUT_FILE = Path.cwd() / "Examples" / "SampleData.uc2rb"  # the recording (+ .json next to it)
 NUM_IMAGES = 100                                            # images to record
 FRAME_RATE = None                                           # images/s; None: leave the camera's setting
+RGBA = True                                                 # part B: time to_rgba
+RGBA_REPS = 50                                              # timed runs per to_rgba case
 
 #: Longest wait for the next image before the run is given up, in seconds.
 WAIT_TIMEOUT_S = 5.0
+#: Size (width, height) of the synthetic images of part B.
+SYNTHETIC_SIZE = (1920, 1200)
 MIB = 1024 * 1024
 
 
 @dataclass
 class Recording:
-    """What one run produced: the file and what the camera was set to."""
+    """What one run produced: the file, what the camera was set to, and its last image."""
 
     path: Path
     camera: str
     settings: str
+    pixel_format: str
+    last_image: ImgData
 
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Measure the disk write time and the readout time per image.",
+        description="Measure saving (disk write and readout time per image) and the to_rgba conversion.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     p.add_argument("--images", type=int, default=NUM_IMAGES, help="images to record")
@@ -69,11 +91,16 @@ def parse_args() -> argparse.Namespace:
                    help="images per second (default: leave the camera's setting)")
     p.add_argument("--simulated", action="store_true",
                    help="use the simulated camera instead of a HikRobot camera")
+    p.add_argument("--rgba", action=argparse.BooleanOptionalAction, default=RGBA,
+                   help="part B: time ImgData.to_rgba, SIMD against scalar")
+    p.add_argument("--rgba-reps", type=int, default=RGBA_REPS, help="timed runs per to_rgba case")
     args = p.parse_args()
     if args.images < 2:
         p.error("--images must be at least 2 (the frame interval needs two images)")
     if args.buffer_size < 2:
         p.error("--buffer-size must be at least 2")
+    if args.rgba_reps < 1:
+        p.error("--rgba-reps must be at least 1")
     return args
 
 
@@ -81,6 +108,9 @@ def find_camera(simulated: bool) -> uc2_cam_py.CameraInfo | None:
     """The first camera of the wanted vendor, or None."""
     vendor = "Simulated" if simulated else "HikRobot"
     return next((c for c in uc2_cam_py.list_cameras() if c.vendor == vendor), None)
+
+
+# ------------------------------------------------------------------ part A: saving
 
 
 def record(info: uc2_cam_py.CameraInfo, args: argparse.Namespace, folder: Path) -> Recording:
@@ -94,9 +124,10 @@ def record(info: uc2_cam_py.CameraInfo, args: argparse.Namespace, folder: Path) 
         width, height = cam.image_size
         exposure = cam.exposure_time_ms
         rate = cam.frame_rate_per_sec
+        pixel_format = cam.pixel_format
         camera = f"{cam.vendor} {cam.model}, SN {cam.serial}" + (f" ({cam.connection_type})" if cam.connection_type else "")
         settings = (
-            f"{width} x {height} {cam.pixel_format}, "
+            f"{width} x {height} {pixel_format}, "
             f"exposure {'auto' if exposure is None else f'{exposure:.2f} ms'}, "
             f"frame rate {'free-run' if rate is None else f'{rate:.1f}/s'}\n"
             f"           buffer {args.buffer_size} slots, debug window {'on' if args.debug_window else 'off'}"
@@ -113,7 +144,9 @@ def record(info: uc2_cam_py.CameraInfo, args: argparse.Namespace, folder: Path) 
                 raise RuntimeError(f"no new image within {WAIT_TIMEOUT_S:g} s - is the camera delivering?")
             last = new
         cam.stop()   # closes the file: fsync, then the sidecar gets the write statistics
-    return Recording(Path(path), camera, settings)
+    # The image stays readable after close(): it keeps the ring memory alive, and
+    # after stop() nothing overwrites its slot any more.
+    return Recording(Path(path), camera, settings, pixel_format, last)
 
 
 def move(src: Path, dst: Path) -> bool:
@@ -149,6 +182,8 @@ def report(rec: Recording, path: Path) -> None:
     write_s = (ws["frameWriteMeanNs"] * saved + ws["closeNs"]) / 1e9
     to_ms = 1e-6
 
+    print("A. Saving images")
+    print()
     print(f"Camera     {rec.camera}")
     print(f"Image      {rec.settings}")
     print(f"File       {path} (+ .json)")
@@ -176,6 +211,83 @@ def report(rec: Recording, path: Path) -> None:
         print(f"Note: the writer timed {saved} images, the file holds {len(frames)}.")
 
 
+# ------------------------------------------------------------------ part B: to_rgba
+
+
+def median_ms(fn: Callable[[], Any], reps: int) -> float:
+    """Median time of ``fn()`` over ``reps`` runs after one warm-up run, in ms.
+
+    The result of each run is dropped at once, so the next run reuses its memory.
+    """
+    fn()
+    times = []
+    for _ in range(reps):
+        t0 = time.perf_counter_ns()
+        fn()
+        times.append(time.perf_counter_ns() - t0)
+    return statistics.median(times) / 1e6
+
+
+def image(data: np.ndarray) -> ImgData:
+    return ImgData(data=data, time_before_ns=0, time_after_ns=0, time_ns=0, sequence=0, slot=0)
+
+
+def rgba_row(label: str, img: ImgData, reps: int, **kwargs: Any) -> str:
+    """One case: SIMD and scalar median of the same conversion."""
+    try:
+        args = img._to_rgba_args(**kwargs)
+    except (TypeError, ValueError) as exc:
+        return f"  {label:<34}skipped: {exc}"
+    simd = median_ms(lambda: _hik.to_rgba(*args), reps)
+    scalar = median_ms(lambda: _hik.to_rgba(*args, kernels="scalar"), reps)
+    target = f"{args[3]} x {args[4]}"
+    return f"  {label:<34}{target:>12}{simd:>10.3f}{scalar:>10.3f}{scalar / simd:>8.1f}x"
+
+
+def report_rgba(rec: Recording, reps: int) -> None:
+    """Part B: to_rgba on the camera image and on synthetic images."""
+    kernels = _hik.convert_kernels()
+    print()
+    print(f"B. Converting for display: to_rgba (kernel set: {kernels}, median of {reps} runs)")
+    if kernels == "scalar":
+        print("   Note: no SIMD kernel set on this machine - both columns use the scalar kernels.")
+    print()
+    print(f"{'':<36}{'target':>12}{'SIMD':>10}{'scalar':>10}{'factor':>9}   [ms]")
+
+    img = rec.last_image
+    h, w = img.data.shape[:2]
+    print(f"camera image: {w} x {h} {rec.pixel_format}")
+    widths = [("full size", None), ("1/2 width", w // 2), ("1/4 width", w // 4)]
+    if 640 < w // 2:
+        widths.append(("640 px", 640))
+    for label, width in widths:
+        if width is None or width >= 1:
+            print(rgba_row(label, img, reps, scale_width=width))
+    print(rgba_row('full size, value_range="auto"', img, reps, value_range="auto"))
+
+    sw, sh = SYNTHETIC_SIZE
+    print(f"synthetic {sw} x {sh} (the same on every machine)")
+    rng = np.random.default_rng(2026)
+    synthetic = [
+        ("Mono16", rng.integers(0, 65536, size=(sh, sw, 1), dtype=np.uint16)),
+        ("RGB8", rng.integers(0, 256, size=(sh, sw, 3), dtype=np.uint8)),
+        ("BayerRG8", rng.integers(0, 256, size=(sh, sw, 1), dtype=np.uint8)),
+    ]
+    for name, data in synthetic:
+        for label, width in (("full size", None), ("1/2 width", sw // 2)):
+            print(rgba_row(f"{name}, {label}", image(data), reps, scale_width=width, pixel_format=name))
+
+    src = np.ones((sh, sw, 4), np.uint8)
+    dst = np.empty_like(src)
+    copy = median_ms(lambda: np.copyto(dst, src), reps)
+    print(f"  {f'memory copy of {src.nbytes / 1e6:.1f} MB':<34}{'':>12}{copy:>10.3f}{'':>19}   (4)")
+    print()
+    print("SIMD: SSE4.1 on x86-64, NEON on aarch64. scalar: the reference kernels; both give")
+    print("bit-identical images. Without the argument checks of ImgData.to_rgba (about 0.01 ms).")
+    print("Each result is dropped at once, so the next run reuses its memory.")
+    print("(4) np.copyto of an RGBA image of the synthetic size: the memory bandwidth as reference.")
+
+
 def main() -> int:
     args = parse_args()
     info = find_camera(args.simulated)
@@ -200,6 +312,8 @@ def main() -> int:
         return 1
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    if args.rgba:
+        report_rgba(rec, args.rgba_reps)
     return 0
 
 

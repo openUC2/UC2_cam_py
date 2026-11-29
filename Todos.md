@@ -83,7 +83,7 @@ Was mir dabei aufgefallen ist:
 
 Nur noch Python nutzt FrameGrabber. Es wird trotzdem in hikcam_core gebaut und von den C++-Tests abgedeckt. Das passt so, weil der Core die gemeinsame Basis für C++ und Python ist.
 Ring Buffer noch nicht angebunden: Laut STATUS ist FrameGrabber der Punkt, an dem der Ring Buffer später angeschlossen wird.
-Offene Befunde in STATUS §11.3 betreffen genau diese beiden Dateien:
+Offene Befunde in .claude/openPoints.md betreffen genau diese beiden Dateien:
 CaptureApp.cpp:158-163: Der getchar()-Thread hängt, wenn kein Terminal da ist (P2).
 FrameGrabber.cpp:266-268: setRoi() ignoriert den Rückgabewert von start() (P3).
 CaptureApp.cpp: vier fprintf-Aufrufe statt der Log-Funktionen aus hikLog.h (P4).

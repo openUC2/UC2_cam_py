@@ -11,7 +11,7 @@ Buffers dagegen ab ([RingBuff_REF.md §1](RingBuff_REF.md#1-designvertrag)). Ob 
 ARM-Hardware hält, kann nur ein Lauf dort zeigen.
 
 Jeder Punkt hat einen **Befehl**, das **erwartete** Ergebnis und was bei einer Abweichung **sonst**
-zu tun ist. Am Ende steht die [Ergebnistabelle](#11-ergebnis) zum Ausfüllen und Zurückmelden.
+zu tun ist. Am Ende steht die [Ergebnistabelle](#12-ergebnis) zum Ausfüllen und Zurückmelden.
 
 **Zeitbedarf:** etwa eine Stunde, das meiste davon Kompilieren. Die Hardware-Schritte in §9
 brauchen eine HikRobot-Kamera; ohne Kamera fallen sie weg.
@@ -222,7 +222,8 @@ uv run py_tests -m "not hardware"
 ### 7.1 NEON-Pfad von `ImgData.to_rgba`
 
 `to_rgba()` rechnet auf aarch64 mit NEON-Intrinsics (`core/src/ImageConvert_neon.cpp`). Auf x86
-ist diese Datei nur übersetzt worden, nie gelaufen. Hier läuft sie zum ersten Mal.
+ist diese Datei nur übersetzt worden, nie gelaufen. Hier läuft sie zum ersten Mal. Das ist die
+schnelle Prüfung; ausführlich, mit dem Kamerabild und weiteren Formaten, misst [§11](#11-leistung-messen-characterizeperformancepy).
 
 ```bash
 uv run python -c "from uc2_cam_py import _hik; print(_hik.convert_kernels())"
@@ -387,7 +388,90 @@ uv run python Examples/export_recordings.py /mnt/ssd/uc2        # die Aufnahmen 
 - **Erwartet:** je Aufnahme eine `.ome.tif`. Dazu gibt das Skript Form und dtype der Bilder, die
   Kamera und die ersten Frame-Header aus.
 
-## 11. Ergebnis
+## 11. Leistung messen: `CharacterizePerformance.py`
+
+**Voraussetzungen:**
+
+- Das Paket ist installiert (§4).
+- Die Kamera läuft wie in §9 (Netzteil, USB-Skripte).
+- Die Befehle laufen im Projektordner.
+
+**Was das Skript misst:**
+
+- **Teil A, Speichern:** Schreiben je Bild, Auslesen je Bild, Bildabstand, `fsync` und Durchsatz.
+- **Teil B, `to_rgba`:** SIMD gegen skalar, am Kamerabild in mehreren Breiten und an
+  synthetischen Bildern 1920 × 1200 (Mono16, RGB8, BayerRG8).
+
+Ein Lauf dauert etwa eine halbe Minute. Die Aufnahme ersetzt bei jedem Lauf `SampleData.uc2rb`
+und `SampleData.json` im Zielordner.
+
+```bash
+uv run python Examples/CharacterizePerformance.py                                          # 100 Bilder nach ./Examples (SD-Karte)
+uv run python Examples/CharacterizePerformance.py --output /mnt/ssd/uc2/SampleData.uc2rb   # dasselbe auf der SSD
+uv run python Examples/CharacterizePerformance.py --output /mnt/ssd/uc2/SampleData.uc2rb --images 3000 --no-rgba
+uv run python Examples/CharacterizePerformance.py --simulated                              # ohne Kamera
+```
+
+**Der dritte Befehl ist der lange Lauf.** 3000 Bilder Mono8 1920 × 1200 sind etwa 6,9 GB
+(6,4 GiB), also mehr als der Page-Cache als „dirty“ zurückhält (Standard: 20 % des RAM). Ab dann
+bestimmt die SSD das Tempo.
+
+- Er braucht 7 GB freien Platz und dauert bei etwa 30 Bildern/s knapp 2 Minuten.
+- Danach aufräumen: `rm /mnt/ssd/uc2/SampleData.uc2rb /mnt/ssd/uc2/SampleData.json`.
+
+- **Erwartet, gemessen auf x86** (Ryzen 9 5900HX, NVMe, MV-CA023-10UM USB3 Mono8 1920 × 1200,
+  20 ms Belichtung; Teil A vom 2026-11-14, Teil B vom 2026-11-29):
+
+  | Teil A | Wert |
+  |---|---|
+  | write per image | 0,38 ms (0,31–0,62) |
+  | readout per image | 0,27 ms |
+  | frame interval | 30,5 ms = 32,8 Bilder/s |
+  | close (fsync) | 116 ms |
+  | dropped | 0 |
+
+  | Teil B, `to_rgba` (Kopfzeile `kernel set: sse4.1`) | SIMD | skalar |
+  |---|---|---|
+  | Mono8 1920 × 1200, volle Größe (Format der MV-CA023-10UM; synthetisch, 2026-11-27) | 0,70 ms | 2,14 ms |
+  | Mono16, volle Größe / halbe Breite | 0,70 / 0,51 ms | 2,15 / 0,87 ms |
+  | RGB8, volle Größe / halbe Breite | 1,95 / 1,74 ms | 6,52 / 4,09 ms |
+  | BayerRG8, volle Größe / halbe Breite | 2,57 / 2,33 ms | 6,95 / 4,52 ms |
+  | memory copy of 9.2 MB | 0,42 ms | |
+
+- **Erwartet auf dem Pi 5. Das ist eine Schätzung, noch nie gemessen;** Abweichungen um den Faktor
+  2 sind kein Fehler.
+  - **Kurzer Lauf (100 Bilder):**
+    - Schreiben etwa 1–3 ms je Bild, auf SD-Karte und SSD ähnlich, denn beides landet zuerst im
+      Page-Cache.
+    - Auslesen etwa 0,5–1,5 ms.
+    - `close (fsync)`: auf der SSD etwa 0,1–0,5 s; auf der SD-Karte einige Sekunden (etwa 220 MiB
+      bei 20–80 MB/s).
+    - `dropped` ist 0.
+  - **Langer Lauf, SSD:** Sobald der Page-Cache voll ist, steigt `write per image` auf einige ms
+    (Datenrate der SSD). Das bleibt unter dem Bildabstand von etwa 25–30 ms, `dropped` ist 0.
+  - **SD-Karte als Ziel eines langen Laufs:** erwartet `dropped > 0`, denn eine SD-Karte schreibt
+    langsamer, als die Kamera liefert (etwa 70–90 MiB/s). Das ist kein Fehler, sondern der Grund,
+    warum §9 auf eine SSD aufnimmt.
+  - **Teil B:**
+    - Die Kopfzeile zeigt `kernel set: neon`.
+    - Die Zeiten liegen etwa beim 2- bis 3-Fachen der x86-Werte, z. B. Mono16 in voller Größe mit
+      SIMD etwa 1,5–2,5 ms.
+    - SIMD ist in voller Größe mindestens 1,5× schneller als skalar.
+- **Sonst:**
+  - **Kopfzeile `kernel set: scalar`:** Der NEON-Satz wurde nicht gebaut. Die Ausgabe von
+    `uv run python -c "from uc2_cam_py import _hik; print(_hik.convert_kernels())"` und
+    `uname -m` sichern.
+  - **SIMD in voller Größe nicht mindestens 1,5× schneller als skalar:** die ganze Ausgabe von
+    Teil B sichern.
+  - **`dropped > 0` schon im kurzen Lauf auf der SSD:** die USB-Anbindung der SSD und die
+    Stromversorgung prüfen (§9), `dmesg | tail` sichern.
+  - **`No HikRobot camera found` oder `no new image within 5 s`:** zurück zu §9. Ohne Kamera
+    misst `--simulated` beide Teile mit der simulierten Kamera (Mono16 1920 × 1200).
+  - **Ergebnis zurückmelden:** die Ausgaben der drei Kamera-Läufe; sie schließen in
+    [.claude/openPoints.md](../.claude/openPoints.md) die Punkte „Speichermessung: lange Läufe und
+    Pi 5“ und „NEON-Pfad von `to_rgba` auf dem Pi 5 ausführen“.
+
+## 12. Ergebnis
 
 Systemdaten einsammeln:
 
@@ -398,8 +482,8 @@ Systemdaten einsammeln:
   git rev-parse --short HEAD; cat External/hik/MVS/VERSION; } 2>/dev/null
 ```
 
-Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich STATUS §11.2 Punkt 6
-(„ARM-Lauf“) schließen.
+Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
+[.claude/openPoints.md](../.claude/openPoints.md) der Punkt „ARM-Checkliste: Reste“ schließen.
 
 | § | Punkt | Ergebnis (ok / Fehler / übersprungen) | Bemerkung |
 |---|---|---|---|
@@ -418,3 +502,4 @@ Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich STAT
 | 9 | Aufnahme: Auflösung, Bildrate, `dropped` | | |
 | 9 | Vorschaufenster | | |
 | 10 | OME-TIFF-Export | | |
+| 11 | `CharacterizePerformance.py`: SD-Karte, SSD, langer Lauf, `to_rgba` | | |

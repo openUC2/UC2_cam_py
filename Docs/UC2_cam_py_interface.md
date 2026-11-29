@@ -315,8 +315,8 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
   times therefore show whether the writer keeps up, not the bare disk latency. The setting
   applies to every file of the acquisition, also after a restart for `roi`/`binning` and when
   `store_image_data` is switched on later. Without `store_image_data` nothing is written, so
-  nothing is timed. [`Examples/MeasureSaveTime.py`](../Examples/MeasureSaveTime.py) prints these
-  values for a camera.
+  nothing is timed. [`Examples/CharacterizePerformance.py`](../Examples/CharacterizePerformance.py)
+  prints these values for a camera (and times `to_rgba`, §7.11).
 - Format details: [RingBuff_REF.md](RingBuff_REF.md) §8.
 
 ### 7.6 Logging

@@ -115,6 +115,22 @@ class ImgData:
             ValueError: An argument is out of range, the pixel format does not
                 fit ``data``, or a Bayer image is smaller than 2 x 2.
         """
+        args = self._to_rgba_args(scale_width, value_range=value_range, channels=channels, pixel_format=pixel_format)
+        return _hik.to_rgba(*args)
+
+    def _to_rgba_args(
+        self,
+        scale_width: int | None = None,
+        *,
+        value_range: tuple[float, float] | Literal["auto"] | None = None,
+        channels: int | tuple[int | None, int | None, int | None] | None = None,
+        pixel_format: str | None = None,
+    ) -> tuple[Any, ...]:
+        """The checked arguments of ``_hik.to_rgba`` for :meth:`to_rgba`.
+
+        Separate so that ``Examples/CharacterizePerformance.py`` can convert the
+        same image with ``kernels="scalar"`` too.
+        """
         data = np.asarray(self.data)
         if data.dtype != np.uint8 and data.dtype != np.uint16:
             raise TypeError(f"to_rgba needs uint8 or uint16 data, got {data.dtype}")
@@ -130,7 +146,7 @@ class ImgData:
         channel_map = _channel_map(channels, nch, fmt)
         lo, hi, auto = _value_range(value_range, bits)
         out_width, out_height = _target_size(scale_width, width, height)
-        return _hik.to_rgba(np.ascontiguousarray(data), layout, channel_map, out_width, out_height, lo, hi, auto)
+        return (np.ascontiguousarray(data), layout, channel_map, out_width, out_height, lo, hi, auto)
 
     def _resolve_format(self, pixel_format: str | None, data: np.ndarray) -> _PixelFormat | None:
         if pixel_format is not None and not isinstance(pixel_format, str):

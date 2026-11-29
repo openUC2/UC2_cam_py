@@ -40,7 +40,7 @@ External/hik/*
 !External/hik/README.md
 
 
-# Recordings, and the sample data of Examples/MeasureSaveTime.py (default target)
+# Recordings, and the sample data of Examples/CharacterizePerformance.py (default target)
 *.uc2rb
 Examples/SampleData.json
 # Raw frames of Examples/v4l2_raw_frames.py (default target)

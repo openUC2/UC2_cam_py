@@ -22,6 +22,14 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
   timestamps; `--list` shows formats, sizes, frame rates and controls. It talks to V4L2 directly
   and is not part of the camera interface (no V4L2 vendor yet).
 
+### Changed
+
+- `Examples/MeasureSaveTime.py` is now `Examples/CharacterizePerformance.py`. Besides the saving
+  (write and readout time per image, as before) it times `ImgData.to_rgba()`, SIMD against the
+  scalar kernels: on the camera's last image at several widths, and on synthetic 1920 x 1200
+  Mono16, RGB8 and BayerRG8 images, the same on every machine. New options: `--rgba-reps` and
+  `--no-rgba`. The ARM checklist runs it in its new §11.
+
 ## [2.2.2] - 2026-11-25
 
 2.2.2 replaces 2.3.0 (2026-11-18), which allowed Python 3.13 only and is withdrawn. The number
