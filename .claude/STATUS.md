@@ -1,16 +1,16 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-12-02 · Branch `main` · HEAD `19f241a` (zerrissene Datensätze markiert, committet).
-`VERSION` = 2.2.2. Uncommittet ist der oberste Eintrag: `Camera.start(full_policy=…,
-wait_timeout_ms=…)`. Die Dateien unter `.claude/` stehen in `.gitignore`, daher `git add -f`.
+**Stand:** 2026-12-02 · Branch `main` · HEAD `30f9d21` (Full-Policy aus Python, committet).
+`VERSION` = 2.4.0. Uncommittet ist der oberste Eintrag, das Release 2.4.0. Der Tag `v2.4.0` fehlt
+noch und kommt nach dem Commit. Die Dateien unter `.claude/` stehen in `.gitignore`, daher `git add -f`.
 Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
-`v2.2.2` (`390c860`). **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird
-nicht wieder vergeben; die nächste Minor-Version ist 2.4.0.
+`v2.2.2` (`390c860`), `v2.4.0` ausstehend. **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die
+Nummer 2.3.0 wird nicht wieder vergeben.
 **Nächster Schritt:** Teil B des V4L2-Plans, also die Integration der USB-Webcam als Vendor
 „V4L2“ (openPoints.md, Punkt „V4L2-Vendor (USB-Webcam), Teil B“). Er wartet auf die ausdrückliche
 Freigabe des Nutzers.
 **Alle offenen Punkte** stehen mit Datum und Dringlichkeit in [openPoints.md](openPoints.md).
-**Letzte Arbeitsschritte:** `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
+**Letzte Arbeitsschritte:** Release 2.4.0. Davor `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
 durch alle Schichten, dazu das Wait-Gate eines Shared-Memory-Rings, das jetzt auch über
 Prozessgrenzen aufwacht (IPC-Protokoll 4). Davor zerrissene Datensätze mit `kFlagTorn` markiert, das Verlust-Log
 zusammengefasst, ARM-Checkliste §11 zum langen SD-Lauf. Davor ARM-Checkliste §5/§9 (udev-Regel,
@@ -35,6 +35,32 @@ Dauerinformation (Aufbau, Konventionen, Fallstricke, Buildbefehle), §5–§13 d
 Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoints.md) lesen.
 
 ## Umgesetzte Pläne (neueste zuerst)
+
+### Release 2.4.0 — 2026-12-02
+
+**Implementiert:** ja · **Committet:** nein (Tag `v2.4.0` danach)
+
+- **Inhalt:** Alles, was seit 2.2.2 unter `[Unreleased]` stand:
+  - `ImgData.to_rgba()`
+  - `Examples/v4l2_raw_frames.py`
+  - `kFlagTorn` und das zusammengefasste Verlust-Log
+  - `CharacterizePerformance.py`
+  - `start(full_policy=…, wait_timeout_ms=…)` und die Korrektur am Wait-Gate
+- **Warum Minor:** Es kommen nur Funktionen dazu, bestehender Code läuft weiter. 2.3.0 bleibt
+  verworfen.
+- **Geändert:**
+  - `VERSION` 2.2.2 → 2.4.0.
+  - `CHANGELOG.md`: `[Unreleased]` → `[2.4.0] - 2026-12-02`.
+  - `UC2_cam_py_interface.md`: Kopf (version 2.4.0) und „Full policy (*addition*, 2.4.0)“.
+  - `RingBuff_REF.md`: „Seit 2.4.0“ beim Warten in Scheiben.
+- **Geprüft:**
+  - `__version__`, `_hik.__version__` und `uc2_cam_worker --version` melden 2.4.0.
+  - `uv run all_tests`: C++ 172/172, Python 404 bestanden, 35 übersprungen (Hardware).
+  - `uv run py_versions`: 3.12, 3.13, 3.14 und 3.15 bestanden.
+- **Offen:**
+  - Commit durch den Nutzer.
+  - `git tag -a v2.4.0 -m "uc2_cam_py 2.4.0"`.
+  - `git push --follow-tags`.
 
 ### Full-Policy aus Python: `Camera.start(full_policy=…, wait_timeout_ms=…)` — 2026-12-02
 

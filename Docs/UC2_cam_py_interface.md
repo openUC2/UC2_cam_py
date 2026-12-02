@@ -1,6 +1,6 @@
 # UC2_cam_py — Camera Interface
 
-Specification of the Python camera interface of `uc2_cam_py` (version 2.2.2). It is the
+Specification of the Python camera interface of `uc2_cam_py` (version 2.4.0). It is the
 consolidated form of the original interface draft: names are consistently `snake_case`,
 contradictions and gaps of the draft are resolved (see [§10](#10-changes-against-the-draft)),
 and everything marked *addition* goes beyond the draft.
@@ -305,7 +305,7 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
 - **Dropped frames.** With the default `full_policy="overwrite"`: if the disk cannot keep up,
   frames are dropped from the file (counted), never from the camera. With `"wait"` it is the
   other way round (next point).
-- **Full policy** (*addition*, unreleased). `start(full_policy=..., wait_timeout_ms=1000)` sets
+- **Full policy** (*addition*, 2.4.0). `start(full_policy=..., wait_timeout_ms=1000)` sets
   what the camera does when the buffer slot it would write next still holds an image that is
   not done with:
 

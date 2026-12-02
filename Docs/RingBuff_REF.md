@@ -138,7 +138,7 @@ Ein angehängter Leser in einem anderen Prozess gibt seinen Pin frei, ohne die C
 des Producers zu erreichen. Bei einem Ring mit `Config::sharedMemory` wartet der Producer deshalb in
 Scheiben von 2 ms (`kWaitSlice`) und prüft dazwischen erneut. Sonst würde er bis zum Timeout
 schlafen. Bei Heap-Ringen bleibt es bei einem einzigen Warten. Das Layout ändert sich dadurch
-nicht. Seit der Version nach 2.2.2.
+nicht. Seit 2.4.0.
 
 Bei `CameraBase` kommen Policy und Timeout aus `BufferConfig::policy` / `waitTimeoutMs`, in Python
 aus `Camera.start(full_policy=..., wait_timeout_ms=...)`. Über die IPC reisen sie in
