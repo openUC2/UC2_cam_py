@@ -718,7 +718,8 @@ void RemoteCamera::setBufferConfig(const CameraBase::BufferConfig& cfg)
         m_cfg = cfg;
     }
     Message req = newRequest(Op::SetBufferConfig);
-    req.putU32(cfg.slotCount).putStr(cfg.storagePath).putStr(cfg.comment).putFlag(cfg.writeStats);
+    req.putU32(cfg.slotCount).putStr(cfg.storagePath).putStr(cfg.comment).putFlag(cfg.writeStats)
+        .putU32(static_cast<uint32_t>(cfg.policy)).putU32(cfg.waitTimeoutMs);
     Reply r;
     callLogged(req, r, kFastMs);
 }

@@ -134,6 +134,16 @@ registrierten Consumer bestätigt haben.
 | `Overwrite` (0) | Nie blockieren. Der Slot wird recycelt; wurde der alte Frame nie gelesen, zählt `framesOverwritten()` hoch. |
 | `Wait` (1) | Blockieren, bis alle registrierten Consumer den alten Frame bestätigt haben und kein Reader den Slot mehr pinnt. Nach `Config::waitTimeoutMs` wird trotzdem überschrieben und `waitTimeouts()` zählt hoch. |
 
+Ein angehängter Leser in einem anderen Prozess gibt seinen Pin frei, ohne die Condition Variable
+des Producers zu erreichen. Bei einem Ring mit `Config::sharedMemory` wartet der Producer deshalb in
+Scheiben von 2 ms (`kWaitSlice`) und prüft dazwischen erneut. Sonst würde er bis zum Timeout
+schlafen. Bei Heap-Ringen bleibt es bei einem einzigen Warten. Das Layout ändert sich dadurch
+nicht. Seit der Version nach 2.2.2.
+
+Bei `CameraBase` kommen Policy und Timeout aus `BufferConfig::policy` / `waitTimeoutMs`, in Python
+aus `Camera.start(full_policy=..., wait_timeout_ms=...)`. Über die IPC reisen sie in
+`SetBufferConfig` (Protokoll 4).
+
 ### `enum class WaitScope : uint8_t` — [L94](../core/include/UC2_RingBuff.h#L94)
 
 Legt fest, wann `waitForFrame()` vor dem Timeout aufgibt (seit 2.2.0).

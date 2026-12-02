@@ -75,6 +75,12 @@ const uint32_t kMaxSlots     = 65536;
 const uint32_t kConsumerActive  = 1;
 const uint32_t kConsumerClaimed = 2;
 
+/// Re-check interval of the Wait gate of a shared-memory ring. A reader in
+/// another process releases its pin without reaching our condition variable,
+/// so the producer polls the gate in slices instead of sleeping until the
+/// timeout. Only while it is actually blocked.
+const std::chrono::milliseconds kWaitSlice(2);
+
 /// Round @p value up to the next multiple of @p alignment (a power of two).
 uint64_t alignUp(uint64_t value, uint64_t alignment)
 {
@@ -1204,14 +1210,37 @@ void RingBuffer::applyFullPolicy(uint32_t slot, uint64_t sequence)
         // consumers the flag only tells us that *someone* looked, while the
         // cursors tell us that *everyone* is done. The timeout is what keeps a
         // crashed consumer from stalling the camera for good.
+        const auto slotFree = [this, rec, outgoing]
+        {
+            return minAckSequence() > outgoing
+                   && rec->pins.load(std::memory_order_acquire) == 0;
+        };
+        const std::chrono::milliseconds timeout(m_cfg.waitTimeoutMs);
         std::unique_lock<std::mutex> lk(m_mtx);
-        const bool freed = m_slotFreed.wait_for(
-            lk, std::chrono::milliseconds(m_cfg.waitTimeoutMs),
-            [this, rec, outgoing]
+        bool freed = false;
+        if (!m_cfg.sharedMemory)
+        {
+            freed = m_slotFreed.wait_for(lk, timeout, slotFree);
+        }
+        else
+        {
+            // An attached reader in another process drops its pin without
+            // notifying m_slotFreed (its condition variable is its own), so
+            // look again every kWaitSlice until the deadline.
+            const auto deadline = std::chrono::steady_clock::now() + timeout;
+            freed = slotFree();
+            while (!freed)
             {
-                return minAckSequence() > outgoing
-                       && rec->pins.load(std::memory_order_acquire) == 0;
-            });
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= deadline)
+                {
+                    break;
+                }
+                const std::chrono::steady_clock::duration slice
+                    = std::min<std::chrono::steady_clock::duration>(deadline - now, kWaitSlice);
+                freed = m_slotFreed.wait_for(lk, slice, slotFree);
+            }
+        }
         if (!freed)
         {
             m_control->waitTimeouts.fetch_add(1, std::memory_order_relaxed);

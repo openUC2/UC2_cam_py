@@ -579,6 +579,31 @@ TEST_CASE("write statistics reach the sidecar through the camera process", "[wor
     cam->close();
 }
 
+TEST_CASE("the wait policy reaches the ring of the camera process", "[worker]")
+{
+    std::unique_ptr<RemoteCamera> cam = openSim();
+    CameraBase::BufferConfig cfg = buffer(8);
+    cfg.policy        = hik::FullPolicy::Wait;   // travels in SetBufferConfig (protocol 4)
+    cfg.waitTimeoutMs = 5000;
+    cam->setBufferConfig(cfg);
+    REQUIRE(cam->start());
+    REQUIRE(cam->ring()->waitForFrame(-1, 5000));
+
+    // 8 slots at 100 fps: under Overwrite a held image is recycled after 80 ms.
+    // Under Wait the camera process holds back until this process lets go.
+    CameraBase::Image held;
+    REQUIRE(cam->readLatest(held));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    CHECK(held.handle.stillValid());
+    const uint64_t blockedAt = cam->ring()->framesWritten();
+
+    held.handle.release();   // drop the pin; the sliced wait in the camera process sees it
+    REQUIRE(cam->ring()->waitForFrame(static_cast<int64_t>(blockedAt) + 5, 2000));
+    cam->stop();
+    CHECK(cam->ring()->waitTimeouts() == 0);
+    cam->close();
+}
+
 TEST_CASE("the log messages of the camera process carry its source tag", "[worker]")
 {
     struct Seen
@@ -624,7 +649,7 @@ TEST_CASE("the camera process ends cleanly when the application goes away", "[wo
     w.openSim();
 
     Message cfg = w.request(Op::SetBufferConfig);
-    cfg.putU32(4).putStr(dir.path.string()).putStr("raw").putFlag(false);
+    cfg.putU32(4).putStr(dir.path.string()).putStr("raw").putFlag(false).putU32(0).putU32(1000);
     w.call(cfg);
     Message start = w.call(w.request(Op::Start));
     uint32_t err = 99;
@@ -700,6 +725,14 @@ TEST_CASE("the camera process rejects malformed requests and keeps serving", "[w
     std::string text;
     REQUIRE(r.getStr(text));
     CHECK(text.find("malformed") != std::string::npos);
+
+    Message policy = w.request(Op::SetBufferConfig);
+    policy.putU32(4).putStr("").putStr("raw").putFlag(false).putU32(7).putU32(1000);   // no such FullPolicy
+    r = w.call(policy);
+    REQUIRE(r.getU32(err));
+    CHECK(err == static_cast<uint32_t>(hik::ipc::ErrorKind::Runtime));
+    REQUIRE(r.getStr(text));
+    CHECK(text.find("unknown full policy 7") != std::string::npos);
 
     Message unknown(Kind::Request, static_cast<Op>(9999), 500);
     r = w.call(unknown);

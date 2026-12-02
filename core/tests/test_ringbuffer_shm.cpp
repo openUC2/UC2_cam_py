@@ -515,6 +515,41 @@ TEST_CASE("waitForFrame on an attached ring wakes when the producer commits", "[
     CHECK_FALSE(view->waitForFrame(0, 0));
 }
 
+TEST_CASE("under Wait the producer goes on as soon as an attached reader drops its pin", "[shm][mt]")
+{
+    RingBuffer::Config cfg = shmConfig(4);
+    cfg.policy        = hik::FullPolicy::Wait;
+    cfg.waitTimeoutMs = 5000;
+    RingBuffer rb(cfg);
+    REQUIRE(configureSmall(rb));
+    for (int i = 0; i < 4; ++i)
+    {
+        REQUIRE(writePainted(rb));   // the ring is full; slot 0 holds frame 0
+    }
+
+    // The attached view stands for the application process: releasing its pin
+    // notifies its own condition variable, never the producer's.
+    std::shared_ptr<RingBuffer> view = RingBuffer::attach(rb.sharedFd());
+    REQUIRE(view);
+    RingBuffer::ReadHandle held;
+    REQUIRE(view->readSlot(0, held));
+
+    std::atomic<bool> written(false);
+    std::thread producer([&] { written.store(writePainted(rb)); });   // frame 4 goes to slot 0
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK_FALSE(written.load());   // held back by the pin
+
+    const auto t0 = std::chrono::steady_clock::now();
+    held.release();
+    producer.join();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+    CHECK(written.load());
+    CHECK(ms < 2000);   // seen by the sliced wait, not only at the 5 s timeout
+    CHECK(rb.waitTimeouts() == 0);
+    CHECK(rb.framesWritten() == 5);
+}
+
 // ---------------------------------------------------------------------------
 // Across processes
 // ---------------------------------------------------------------------------

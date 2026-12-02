@@ -134,6 +134,8 @@ public:
         std::string comment;          ///< free text for the session header (<= 8191 chars)
         bool        sharedMemory = false;  ///< ring in a sealed memfd, for a reader in another process
         bool        writeStats   = false;  ///< time every frame write to disk (RingBuffer::Config::writeStats)
+        FullPolicy  policy       = FullPolicy::Overwrite;  ///< full ring: overwrite or wait (RingBuffer::Config::policy)
+        uint32_t    waitTimeoutMs = 1000;  ///< longest wait per frame in FullPolicy::Wait (RingBuffer::Config::waitTimeoutMs)
     };
 
     /// One frame read from the ring: the pinned slot plus the ring it lives in.

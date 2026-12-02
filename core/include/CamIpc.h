@@ -25,7 +25,8 @@ namespace hik {
 namespace ipc {
 
 static const uint32_t kMagic           = 0x43324355u;   ///< "UC2C" in memory order
-static const uint16_t kProtocolVersion = 3;   ///< 2: Hello carries the software version; 3: SetBufferConfig carries writeStats
+static const uint16_t kProtocolVersion = 4;   ///< 2: Hello carries the software version; 3: SetBufferConfig carries writeStats;
+                                              ///< 4: SetBufferConfig carries the full policy and its wait timeout
 static const size_t   kHeadBytes       = 16;
 static const size_t   kMaxMessageBytes = 64 * 1024;     ///< far above the largest message (an 8 KiB comment)
 
@@ -64,7 +65,8 @@ enum class Op : uint16_t
     SetBinning,         ///< u32 factor -> flag
     SetRoi,             ///< i64 x, i64 y, i64 width, i64 height -> flag
     ResetRoi,           ///< -> flag
-    SetBufferConfig,    ///< u32 slots, str storage path, str comment -> (nothing)
+    SetBufferConfig,    ///< u32 slots, str storage path, str comment, flag write stats,
+                        ///< u32 FullPolicy, u32 wait timeout ms -> (nothing)
     SetStoragePath,     ///< str path -> flag
     Start,              ///< -> flag
     Stop,               ///< -> (nothing)

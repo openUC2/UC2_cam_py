@@ -1,10 +1,8 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-11-29 · Branch `main` · HEAD `c649027` (= `origin/main`; `ImgData.to_rgba()`
-committet). `VERSION` = 2.2.2. Uncommittet sind die beiden obersten Einträge:
-`CharacterizePerformance.py` (Umbenennung, `to_rgba`-Messung, ARM-Checkliste §11) und die offenen
-Punkte in [openPoints.md](openPoints.md). Diese Datei ist neu und steht unter `.claude/` in
-`.gitignore`, daher `git add -f`.
+**Stand:** 2026-12-02 · Branch `main` · HEAD `19f241a` (zerrissene Datensätze markiert, committet).
+`VERSION` = 2.2.2. Uncommittet ist der oberste Eintrag: `Camera.start(full_policy=…,
+wait_timeout_ms=…)`. Die Dateien unter `.claude/` stehen in `.gitignore`, daher `git add -f`.
 Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
 `v2.2.2` (`390c860`). **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird
 nicht wieder vergeben; die nächste Minor-Version ist 2.4.0.
@@ -12,7 +10,9 @@ nicht wieder vergeben; die nächste Minor-Version ist 2.4.0.
 „V4L2“ (openPoints.md, Punkt „V4L2-Vendor (USB-Webcam), Teil B“). Er wartet auf die ausdrückliche
 Freigabe des Nutzers.
 **Alle offenen Punkte** stehen mit Datum und Dringlichkeit in [openPoints.md](openPoints.md).
-**Letzte Arbeitsschritte:** Zerrissene Datensätze mit `kFlagTorn` markiert, das Verlust-Log
+**Letzte Arbeitsschritte:** `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
+durch alle Schichten, dazu das Wait-Gate eines Shared-Memory-Rings, das jetzt auch über
+Prozessgrenzen aufwacht (IPC-Protokoll 4). Davor zerrissene Datensätze mit `kFlagTorn` markiert, das Verlust-Log
 zusammengefasst, ARM-Checkliste §11 zum langen SD-Lauf. Davor ARM-Checkliste §5/§9 (udev-Regel,
 usbfs dauerhaft) und `c_tests` mit `--fresh` bei verschwundenem cmake. Davor ARM-Checkliste §2 um `python3-dev` ergänzt (Trixie). Davor
 `MeasureSaveTime.py` → `CharacterizePerformance.py` mit `to_rgba`-Messung. Davor offene Punkte nach `openPoints.md` verschoben. Davor `ImgData.to_rgba()`
@@ -35,6 +35,54 @@ Dauerinformation (Aufbau, Konventionen, Fallstricke, Buildbefehle), §5–§13 d
 Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoints.md) lesen.
 
 ## Umgesetzte Pläne (neueste zuerst)
+
+### Full-Policy aus Python: `Camera.start(full_policy=…, wait_timeout_ms=…)` — 2026-12-02
+
+**Implementiert:** ja · **Committet:** nein
+
+- **Anlass:** Die Policy ließ sich nur in C++ über `RingBuffer::Config` setzen.
+  `CameraBase::start()` legte fest `Overwrite` an. Python, `BufferConfig` und die IPC kannten
+  den Wert nicht.
+- **Plan:** [currentPlan.md](currentPlan.md). Als Vorlage diente der Durchstich von
+  `write_stats` (`5c018c3`).
+- **Entscheidungen des Nutzers:**
+  - Das Aufwecken über Prozessgrenzen wird behoben, durch Warten in Scheiben.
+  - Gepinnte Slots bremsen unter `wait` weiterhin. Das bleibt so und ist dokumentiert.
+- **C++:**
+  - `CameraBase::BufferConfig` hat `policy` und `waitTimeoutMs`. `start()` gibt sie an den Ring
+    weiter, und die INFO-Zeile nennt `wait policy (… ms)`.
+  - `UC2_RingBuff.cpp` `applyFullPolicy()`: Bei `Config::sharedMemory` wird in Scheiben von
+    `kWaitSlice` = 2 ms gewartet. Heap-Ringe sind unverändert, das Layout bleibt 2.
+  - IPC: `kProtocolVersion = 4`, `SetBufferConfig` mit `u32 policy, u32 waitTimeoutMs`. Der
+    Worker weist eine Policy > 1 als `MalformedRequest` ab.
+- **Python:**
+  - Bindung `set_buffer_config(..., full_policy="overwrite", wait_timeout_ms=1000)`. Sie
+    übersetzt den String und löst `ValueError` aus, wenn er unbekannt ist.
+  - `Camera.start(write_stats, full_policy, wait_timeout_ms)` mit `TypeError`/`ValueError`.
+    Neue Modulkonstanten `FULL_POLICIES` und `MAX_FULL_WAIT_MS = 10_000`.
+  - Die Grenze von 10 s kommt von der IPC-Frist von 30 s für Stop und Neustart.
+  - Docstrings in `start()` und `ImgData` ergänzt.
+- **Tests:**
+  - C++ `test_ringbuffer_shm.cpp`: Ein angehängter Leser gibt seinen Pin frei, und der
+    Producer läuft sofort weiter.
+  - C++ `test_worker.cpp`: Die Wait-Policy reist über die IPC, Policy 7 wird als malformed
+    abgewiesen, und der rohe Request hat die neuen Felder.
+  - Python `test_session.py`: ein gehaltenes Bild unter `wait`, verlustfreie Datei, Neustart
+    durch `roi` und die Argumentprüfung. Die Gegenprobe unter `overwrite` ist
+    `test_images.py::test_overwritten_slot_is_reported_invalid`.
+  - Beide neuen C++-Tests scheitern ohne das Warten in Scheiben, jeweils nach dem Timeout von
+    5 s. Das wurde mit einer vorübergehend abgeschalteten Korrektur geprüft.
+- **Ergebnis:**
+  - `uv run c_tests`: 172/172.
+  - `ctest --preset tsan -R "shm|ring|worker|Wait|wait"`: 40/40, ohne Meldungen.
+  - `build/core`: 168/168.
+  - `uv run py_tests`: 404 bestanden, 35 übersprungen (Hardware).
+  - `ruff`: sauber.
+- **Doku:**
+  - `UC2_cam_py_interface.md`: §7.4 Überschreiben, §7.5 „Full policy“, die Tabellenzeile zu
+    `start` und die Liste der Ergänzungen.
+  - `RingBuff_REF.md`: `FullPolicy`.
+  - `CHANGELOG.md` unter `[Unreleased]`: Added und Fixed.
 
 ### Zerrissene Datensätze markieren (`kFlagTorn`), Verlust-Log zusammenfassen, ARM-Checkliste §11 — 2026-11-30
 

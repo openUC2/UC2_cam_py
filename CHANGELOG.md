@@ -28,6 +28,31 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
   annotation), with one WARNING with their number. The `writeStats` block of the sidecar has the
   new field `framesTorn`, a part of `framesDropped`. The file format stays version 1.
   `RingBuff_REF.md` §8, interface spec §9.
+- **`Camera.start(full_policy="overwrite", wait_timeout_ms=1000)`: the full policy of the ring
+  buffer can be chosen from Python.**
+  - `"overwrite"` (as before) never waits; a writer that falls behind drops images from the file.
+  - `"wait"` waits until the disk writer has saved the image and no `ImgData` holds the slot, for
+    at most `wait_timeout_ms` (1 … 10000) per image, then overwrites with a WARNING. While it
+    waits, the device drops images instead, so the file loses none.
+  - Under `"wait"`, every `ImgData` that is kept holds the camera back once it comes round to
+    that slot again.
+  - The setting applies to every file of the acquisition, also after a restart for
+    `roi`/`binning`.
+  - In C++, `CameraBase::BufferConfig` has the new fields `policy` and `waitTimeoutMs`. The
+    INFO line "Acquisition started" names the wait policy.
+  - Interface spec §7.4, §7.5.
+- `_hik` `set_buffer_config(..., full_policy="overwrite", wait_timeout_ms=1000)` in the
+  low-level module. The IPC protocol of the camera process is now version 4: `SetBufferConfig`
+  carries the policy and the timeout.
+
+### Fixed
+
+- **Ring buffer in `FullPolicy::Wait` with `Config::sharedMemory`: a reader in another process
+  that released its pin did not wake the producer.** The release only notified the condition
+  variable of its own process. The producer slept until `waitTimeoutMs` was over and then
+  overwrote the slot with a "still holds unacknowledged frame" warning. It now checks the gate
+  again every 2 ms while it waits. Heap rings are unchanged. Until now no camera of `uc2_cam_py`
+  used `Wait`.
 
 ### Changed
 

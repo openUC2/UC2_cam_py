@@ -284,6 +284,20 @@ int64_t simPixelFormat(const std::string& name)
     return code;
 }
 
+/// "overwrite" or "wait" -> hik::FullPolicy; ValueError for anything else.
+hik::FullPolicy fullPolicyByName(const std::string& name)
+{
+    if (name == "overwrite")
+    {
+        return hik::FullPolicy::Overwrite;
+    }
+    if (name == "wait")
+    {
+        return hik::FullPolicy::Wait;
+    }
+    throw py::value_error("full_policy must be 'overwrite' or 'wait', got '" + name + "'");
+}
+
 template <typename Cam>
 py::object readImage(Cam& c, bool latest, uint32_t slot)
 {
@@ -387,18 +401,23 @@ void bindCameraApi(py::class_<Cam, Holder>& cls)
 
         .def("set_buffer_config",
              [](Cam& c, uint32_t slot_count, const std::string& storage_path,
-                const std::string& comment, bool write_stats) {
+                const std::string& comment, bool write_stats, const std::string& full_policy,
+                uint32_t wait_timeout_ms) {
                  hik::CameraBase::BufferConfig cfg;
-                 cfg.slotCount   = slot_count;
-                 cfg.storagePath = storage_path;
-                 cfg.comment     = comment;
-                 cfg.writeStats  = write_stats;
+                 cfg.slotCount     = slot_count;
+                 cfg.storagePath   = storage_path;
+                 cfg.comment       = comment;
+                 cfg.writeStats    = write_stats;
+                 cfg.policy        = fullPolicyByName(full_policy);
+                 cfg.waitTimeoutMs = wait_timeout_ms;
                  py::gil_scoped_release release;
                  c.setBufferConfig(cfg);
              },
              py::arg("slot_count"), py::arg("storage_path"), py::arg("comment"),
-             py::arg("write_stats") = false,
-             "Buffer settings for the next start(); write_stats: time every frame write to disk.")
+             py::arg("write_stats") = false, py::arg("full_policy") = "overwrite",
+             py::arg("wait_timeout_ms") = 1000,
+             "Buffer settings for the next start(); write_stats: time every frame write to disk; "
+             "full_policy 'overwrite' or 'wait' (wait up to wait_timeout_ms per frame).")
         .def("start", &Cam::start, GilFree())
         .def("stop", &Cam::stop, GilFree())
         .def("close", &Cam::close, GilFree())

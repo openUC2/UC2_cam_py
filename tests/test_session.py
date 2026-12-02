@@ -117,6 +117,65 @@ def test_write_stats_must_be_a_bool(recorder) -> None:
     assert not recorder.is_recording
 
 
+# The counterpart under "overwrite" is test_images.py::test_overwritten_slot_is_reported_invalid.
+def test_under_wait_a_held_image_holds_the_camera_back(recorder) -> None:
+    recorder.start(full_policy="wait", wait_timeout_ms=5000)
+    wait_for_frames(recorder, 1)
+    img = recorder.get_last_image()
+    time.sleep(0.5)   # 8 slots at 100 fps: about six rounds of the ring
+    assert img.is_valid()   # the camera waits for the held slot instead of recycling it
+    newest = recorder.get_last_image().sequence
+    assert newest < img.sequence + BUFFER   # it stopped right before the held slot
+    del img
+    # It goes on at once, also from another process (not only after the 5 s timeout).
+    wait_for_frames(recorder, newest + 10, timeout=2.0)
+    recorder.stop()
+
+
+def test_under_wait_every_image_reaches_the_file(recorder) -> None:
+    recorder.start(full_policy="wait")
+    wait_for_frames(recorder, 20)
+    recorder.stop()
+    saved, dropped, error = recorder._backend.stream_stats()
+    assert dropped == 0 and not error
+    assert saved == frames_in(Path(recorder.recording_file), recorder.get_image_info().frame_bytes)
+
+
+def test_the_full_policy_survives_a_restart(recorder) -> None:
+    recorder.start(full_policy="wait", wait_timeout_ms=5000)
+    wait_for_frames(recorder, 3)
+    recorder.roi = (0, 0, 200, 100)   # restart: a new session with the same buffer settings
+    wait_for_frames(recorder, 1)
+    img = recorder.get_last_image()
+    time.sleep(0.5)
+    assert img.is_valid()
+    del img
+    recorder.stop()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error"),
+    [
+        ({"full_policy": 1}, TypeError),
+        ({"full_policy": "block"}, ValueError),
+        ({"full_policy": "Wait"}, ValueError),
+        ({"wait_timeout_ms": True}, TypeError),
+        ({"wait_timeout_ms": 1.5}, TypeError),
+        ({"wait_timeout_ms": 0}, ValueError),
+        ({"wait_timeout_ms": 10_001}, ValueError),
+    ],
+)
+def test_full_policy_arguments_are_checked(camera, kwargs, error) -> None:
+    with pytest.raises(error):
+        camera.start(**kwargs)
+    assert not camera.is_recording
+
+
+def test_the_binding_rejects_an_unknown_full_policy(camera) -> None:
+    with pytest.raises(ValueError, match="full_policy"):
+        camera._backend.set_buffer_config(BUFFER, "", "", False, "block", 1000)
+
+
 def test_every_start_opens_a_new_file(open_camera) -> None:
     cam = open_camera(store_image_data=True)
     files = []

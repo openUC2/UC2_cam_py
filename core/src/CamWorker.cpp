@@ -480,7 +480,14 @@ bool Worker::handle(Message& req)
         c.storagePath  = str(req, "storage path");
         c.comment      = str(req, "comment");
         c.writeStats   = flag(req, "write stats");
-        c.sharedMemory = true;   // the application reads the ring from this process
+        const uint32_t policy = u32(req, "full policy");
+        if (policy > static_cast<uint32_t>(FullPolicy::Wait))
+        {
+            throw MalformedRequest("unknown full policy " + std::to_string(policy));
+        }
+        c.policy        = static_cast<FullPolicy>(policy);
+        c.waitTimeoutMs = u32(req, "wait timeout");
+        c.sharedMemory  = true;   // the application reads the ring from this process
         cam().setBufferConfig(c);
         reply(req, [](Message&) {});
         return true;

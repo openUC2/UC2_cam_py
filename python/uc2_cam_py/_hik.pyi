@@ -169,9 +169,16 @@ class _CameraApi:
     def last_change_restarted(self) -> bool: ...
 
     def set_buffer_config(
-        self, slot_count: int, storage_path: str, comment: str, write_stats: bool = False
+        self,
+        slot_count: int,
+        storage_path: str,
+        comment: str,
+        write_stats: bool = False,
+        full_policy: str = "overwrite",
+        wait_timeout_ms: int = 1000,
     ) -> None:
-        """Buffer settings for the next start(); write_stats: time every frame write to disk."""
+        """Buffer settings for the next start(); write_stats: time every frame write to disk;
+        full_policy 'overwrite' or 'wait' (wait up to wait_timeout_ms per frame)."""
     def set_storage_path(self, path: str) -> bool:
         """Store to disk in `path` from now on ('' = off); while running without a restart."""
     def start(self) -> bool: ...

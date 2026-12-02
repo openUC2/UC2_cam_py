@@ -194,7 +194,7 @@ sensor is read out.
 | `set_image_callback(callback, max_rate_hz=None)` | callable `(ImgData) -> Any` or `None`; `float > 0` or `None` | `None` | *Addition.* Calls `callback(img)` for every new image, on a thread of its own; `None` removes it. One callback per camera. Details: [§7.10](#710-waiting-for-new-images-and-callbacks). |
 | `get_image(index)` | `int`, `0 ≤ index < buffer_size` | `ImgData` | The image in buffer slot `index`. `TypeError` for a non-int, `IndexError` if out of range, `LookupError` if the slot holds no completely recorded image. |
 | `get_image_info()` | – | `ImgMetaData \| None` | Metadata of the current or last recording **session** (the `UC2_SessionHeader`); `None` before the first `start()`. |
-| `start(write_stats=False)` | `bool` | `None` | Start acquisition: allocates a new buffer for the current geometry and opens a new session (a new `.uc2rb` file if storing). Does nothing if already recording. Raises `RuntimeError` on failure, plus `MemoryError`/`OSError` from the resource checks. *Addition:* `write_stats=True` times every image written to disk ([§7.5](#75-recording)); `TypeError` for a non-bool. |
+| `start(write_stats=False, full_policy="overwrite", wait_timeout_ms=1000)` | `bool`; `"overwrite"` \| `"wait"`; `int`, 1 … 10000 | `None` | Start acquisition: allocates a new buffer for the current geometry and opens a new session (a new `.uc2rb` file if storing). Does nothing if already recording. Raises `RuntimeError` on failure, plus `MemoryError`/`OSError` from the resource checks. *Addition:* `write_stats=True` times every image written to disk; `full_policy="wait"` waits for the writer and for held images instead of overwriting, for at most `wait_timeout_ms` per image (both [§7.5](#75-recording)). `TypeError` for a wrong type, `ValueError` for an unknown policy or a timeout out of range. |
 | `stop()` | – | `None` | Stop acquisition. Recorded images stay readable until the next `start()`. |
 | `close()` | – | `None` | *Addition.* Stop and release the camera. Images already read stay valid. Afterwards `start()` raises `RuntimeError`. |
 | `with ... as cam` | – | – | *Addition.* `__enter__`/`__exit__`; `__exit__` calls `close()`. |
@@ -285,11 +285,14 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
   camera object is gone, so reading it can never crash.
 - **Read-only.** Writing into the view raises `ValueError`, because the slot also feeds the disk
   stream.
-- **Overwriting.** The buffer runs in *overwrite* mode: the camera never waits for readers. A
-  slot can therefore be overwritten while Python still reads it. To get a consistent result:
+- **Overwriting.** By default the buffer runs in *overwrite* mode: the camera never waits for
+  readers. A slot can therefore be overwritten while Python still reads it. To get a consistent
+  result:
   - Process the image, then call `is_valid()`. `True` guarantees the data was consistent.
   - If you need the image for longer, take `img.data.copy()`.
   - Alternatively, use a `buffer_size` large enough for the processing time.
+  - Or start with `full_policy="wait"` (§7.5): the camera then waits, for at most
+    `wait_timeout_ms`, until no `ImgData` holds the slot, and so holds back the acquisition.
 
 ### 7.5 Recording
 - **Files.** Each session — and each switch-on of `store_image_data` during a session — is one
@@ -299,8 +302,26 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
   with a sequence > 0; its header is the session's, so the timestamps keep their time base.
 - **Writer.** A writer thread reads the images from the buffer and writes them with `writev()`.
   The camera thread never touches the file system.
-- **Dropped frames.** If the disk cannot keep up, frames are dropped from the file (counted),
-  never from the camera.
+- **Dropped frames.** With the default `full_policy="overwrite"`: if the disk cannot keep up,
+  frames are dropped from the file (counted), never from the camera. With `"wait"` it is the
+  other way round (next point).
+- **Full policy** (*addition*, unreleased). `start(full_policy=..., wait_timeout_ms=1000)` sets
+  what the camera does when the buffer slot it would write next still holds an image that is
+  not done with:
+
+  | `full_policy` | Behaviour |
+  |---|---|
+  | `"overwrite"` (default) | Never wait; the oldest image is overwritten. A writer that falls behind drops images from the file, and a held `ImgData` can become invalid (`is_valid()`). |
+  | `"wait"` | Wait until the writer has saved the image and no `ImgData` holds the slot any more, for at most `wait_timeout_ms` (1 … 10000); then overwrite anyway, with a WARNING. While it waits, the device drops images instead, so the file loses none. |
+
+  Under `"wait"`, every `ImgData` that is kept holds the camera back once it comes round to that
+  slot again, also the images held by `debug_window` and the image callback. To keep images,
+  copy them (`img.data.copy()`). Without `store_image_data` only the held images are protected.
+  `stop()` can take up to `wait_timeout_ms` longer. The upper limit of 10 s leaves room within
+  the 30 s in which a camera process must answer a stop or a restart. The setting applies to
+  every file of the acquisition, like `write_stats`. In a camera process of its own
+  (`separate_process`) the camera notices a released image within about 2 ms
+  ([RingBuff_REF.md](RingBuff_REF.md), `FullPolicy`).
 - **Write statistics** (*addition*, 2.2.1). With `start(write_stats=True)` the writer times
   every image it writes, and when a file is closed its `.json` sidecar gets a `"writeStats"`
   block; without it the block is missing. All times are in ns:
@@ -662,6 +683,7 @@ camera first).
 - `separate_process` and `process_id` (one process per camera),
 - `wait_for_image()` and `set_image_callback()` (new images without polling, §7.10),
 - `start(write_stats=True)` and the write statistics in the sidecar (§7.5),
+- `start(full_policy="wait", wait_timeout_ms=...)`: wait instead of overwriting (§7.5),
 - `store_image_data` as a setting, switchable while recording,
 - the settings JSON in the session comment.
 

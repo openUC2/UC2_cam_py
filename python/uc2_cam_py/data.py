@@ -34,7 +34,9 @@ class ImgData:
     alive, also after the camera was closed. In the default overwrite mode the
     camera may recycle the slot while you are still reading it - call
     :meth:`is_valid` *after* processing to know whether what you read was
-    consistent. Use ``data.copy()`` to keep an image independently of the buffer,
+    consistent. Under ``start(full_policy="wait")`` the camera waits instead,
+    for at most ``wait_timeout_ms``, while you hold the image (and so holds back
+    the acquisition). Use ``data.copy()`` to keep an image independently of the buffer,
     and :meth:`to_rgba` for an 8-bit RGBA display image (scaled if wanted).
 
     Timestamps are monotonic nanoseconds (``time.monotonic_ns()`` clock):

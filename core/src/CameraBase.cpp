@@ -305,9 +305,10 @@ bool CameraBase::startLocked()
     rc.storagePath  = m_cfg.storagePath;
     rc.slotCount    = m_cfg.slotCount;
     rc.comment      = m_cfg.comment;
-    rc.policy       = FullPolicy::Overwrite;
-    rc.sharedMemory = m_cfg.sharedMemory;
-    rc.writeStats   = m_cfg.writeStats;
+    rc.policy        = m_cfg.policy;
+    rc.waitTimeoutMs = m_cfg.waitTimeoutMs;
+    rc.sharedMemory  = m_cfg.sharedMemory;
+    rc.writeStats    = m_cfg.writeStats;
 
     auto ring = std::make_shared<RingBuffer>(rc);
     ring->setImageSize(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
@@ -343,6 +344,9 @@ bool CameraBase::startLocked()
     m_running.store(true);
     INFO("Acquisition started: " + std::to_string(width) + "x" + std::to_string(height) + " "
          + lay.name + ", " + std::to_string(m_cfg.slotCount) + " slots"
+         + (m_cfg.policy == FullPolicy::Wait
+                ? ", wait policy (" + std::to_string(m_cfg.waitTimeoutMs) + " ms)"
+                : std::string())
          + (m_cfg.storagePath.empty() ? std::string(", not stored")
                                       : ", recording to " + ring->streamFilePath()));
     return true;

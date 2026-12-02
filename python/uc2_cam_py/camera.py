@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from types import TracebackType
-from typing import Any, ClassVar, Self
+from typing import Any, ClassVar, Literal, Self
 
 from . import _callback, _logging, _preview, _resources, defaults
 from .data import ImgData, ImgMetaData
@@ -38,6 +38,14 @@ CONNECTION_TYPES: tuple[str, ...] = ("USB3", "GigE")
 
 #: Binning factors of the interface specification.
 BINNING_FACTORS: tuple[int, ...] = (1, 2, 4)
+
+#: What the camera does when the buffer is full, see :meth:`Camera.start`.
+FULL_POLICIES: tuple[str, ...] = ("overwrite", "wait")
+
+#: Longest ``wait_timeout_ms`` of :meth:`Camera.start`. Stopping and restarting
+#: (``roi``, ``binning``) in a camera process must answer within 30 s, the
+#: final ``fsync`` included, so one blocked frame may not take a large part.
+MAX_FULL_WAIT_MS = 10_000
 
 _VENDORS: dict[str, type[Camera]] = {}
 
@@ -866,35 +874,74 @@ class Camera:
         }
         return json.dumps(info)
 
-    def start(self, write_stats: bool = False) -> None:
+    def start(
+        self,
+        write_stats: bool = False,
+        full_policy: Literal["overwrite", "wait"] = "overwrite",
+        wait_timeout_ms: int = 1000,
+    ) -> None:
         """Start acquiring images into the buffer (and to disk if enabled).
 
         Each start opens a new recording session (a new ``.uc2rb`` file). Does
-        nothing if already recording.
+        nothing if already recording. All settings apply to every file of this
+        acquisition, also after a restart for ``roi``/``binning`` and when
+        ``store_image_data`` is switched on later.
 
         Args:
             write_stats: Time how long writing each image to disk takes. When a
                 recording file is closed, its ``.json`` sidecar then gets a
                 ``"writeStats"`` block (mean, std, min, max per image, and the
-                final fsync). Applies to every file of this acquisition, also
-                after a restart for ``roi``/``binning`` and when
-                ``store_image_data`` is switched on later; without
-                ``store_image_data`` nothing is written, so nothing is timed.
+                final fsync). Without ``store_image_data`` nothing is written,
+                so nothing is timed.
+            full_policy: What the camera does when the buffer slot it would
+                write next still holds an image that is not done with:
+
+                - ``"overwrite"`` (default): never wait; the oldest image is
+                  overwritten. A disk writer that falls behind then loses
+                  images from the file, and an :class:`ImgData` you still hold
+                  can become invalid (:meth:`ImgData.is_valid`).
+                - ``"wait"``: wait until the disk writer has saved the image and
+                  no :class:`ImgData` holds that slot any more, for at most
+                  ``wait_timeout_ms``; after that it is overwritten anyway, with
+                  a WARNING in the log. Images are then lost at the camera (the
+                  device drops them while it waits), not from the file.
+
+                Under ``"wait"`` every :class:`ImgData` you keep holds the camera
+                back once it comes round to that slot again, also the ones held
+                by ``debug_window`` and the image callback. Keep images with
+                ``img.data.copy()``. Without ``store_image_data`` only the held
+                images are protected. ``stop()`` can take up to
+                ``wait_timeout_ms`` longer.
+            wait_timeout_ms: Longest wait per image under ``"wait"``, from 1 to
+                10000 ms. Ignored under ``"overwrite"``.
 
         Raises:
             RuntimeError: The camera is closed or could not be started.
-            TypeError: ``write_stats`` is not a bool.
+            TypeError: ``write_stats`` is not a bool, ``full_policy`` not a
+                str or ``wait_timeout_ms`` not an int.
+            ValueError: ``full_policy`` is neither ``"overwrite"`` nor
+                ``"wait"``, or ``wait_timeout_ms`` is out of range.
             MemoryError, OSError: See the buffer and disk checks.
         """
         self._require_open()
         if not isinstance(write_stats, bool):
             raise TypeError(f"write_stats must be a bool, got {type(write_stats).__name__}")
+        if not isinstance(full_policy, str):
+            raise TypeError(f"full_policy must be a str, got {type(full_policy).__name__}")
+        if full_policy not in FULL_POLICIES:
+            raise ValueError(f"full_policy must be one of {FULL_POLICIES}, got {full_policy!r}")
+        if not isinstance(wait_timeout_ms, int) or isinstance(wait_timeout_ms, bool):
+            raise TypeError(f"wait_timeout_ms must be an int, got {type(wait_timeout_ms).__name__}")
+        if not 1 <= wait_timeout_ms <= MAX_FULL_WAIT_MS:
+            raise ValueError(f"wait_timeout_ms must be in 1..{MAX_FULL_WAIT_MS}, got {wait_timeout_ms}")
         if self.is_recording:
             self._log.debug("start(): already recording")
             return
         self._check_resources(log_disk_estimate=False)
         storage = str(self._image_file_path) if self._store_image_data else ""
-        self._backend.set_buffer_config(self._buffer_size, storage, self._session_comment(), write_stats)
+        self._backend.set_buffer_config(
+            self._buffer_size, storage, self._session_comment(), write_stats, full_policy, wait_timeout_ms
+        )
         if not self._backend.start():
             _logging.flush()
             message = "acquisition could not be started (see the log for the reason)"
