@@ -7,6 +7,7 @@
 #include "SimPattern.h"
 #include "test_image_helpers.h"
 
+#include <string>
 #include <vector>
 
 #if HIK_HAVE_MVS
@@ -15,7 +16,7 @@
 
 using hik::PixelDepth;
 
-#if HIK_HAVE_MVS   // these four use the SDK's PixelType_Gvsp_* codes (PixelType.h)
+#if HIK_HAVE_MVS   // these use the SDK's PixelType_Gvsp_* codes (PixelType.h)
 TEST_CASE("PFNC constants match the MVS SDK pixel types", "[camera][pixel]")
 {
     CHECK(hik::pfnc::Mono8 == PixelType_Gvsp_Mono8);
@@ -66,12 +67,11 @@ TEST_CASE("pixelLayout maps the storable formats", "[camera][pixel]")
     }
 }
 
-TEST_CASE("pixelLayout rejects packed, YUV and unknown formats", "[camera][pixel]")
+TEST_CASE("pixelLayout rejects packed and unknown formats", "[camera][pixel]")
 {
     CHECK_FALSE(hik::pixelLayout(PixelType_Gvsp_Mono12_Packed).supported);
     CHECK_FALSE(hik::pixelLayout(PixelType_Gvsp_Mono10_Packed).supported);
     CHECK_FALSE(hik::pixelLayout(PixelType_Gvsp_BayerRG12_Packed).supported);
-    CHECK_FALSE(hik::pixelLayout(PixelType_Gvsp_YUV422_Packed).supported);
     CHECK_FALSE(hik::pixelLayout(0x0BADF00D).supported);
 }
 
@@ -91,6 +91,23 @@ TEST_CASE("unpackedAlternatives offers the matching unpacked format", "[camera][
     }
 }
 #endif
+
+// Without the SDK as well: the V4L2 cameras store YUV raw.
+TEST_CASE("pixelLayout stores YUV 4:2:2 raw as two uint8 channels", "[camera][pixel]")
+{
+    const hik::PixelLayout yuyv = hik::pixelLayout(hik::pfnc::YUV422_8);
+    CHECK(yuyv.supported);
+    CHECK(yuyv.channels == 2);
+    CHECK(yuyv.depth == PixelDepth::UInt8);
+    CHECK(std::string(yuyv.name) == "YUV422_8");
+    const hik::PixelLayout uyvy = hik::pixelLayout(hik::pfnc::YUV422_8_UYVY);
+    CHECK(uyvy.supported);
+    CHECK(uyvy.channels == 2);
+    CHECK(uyvy.depth == PixelDepth::UInt8);
+    CHECK(std::string(uyvy.name) == "YUV422_8_UYVY");
+    // A HikRobot camera is still switched to RGB/BGR first (HikCamera::ensureStorablePixelFormat).
+    CHECK(hik::unpackedAlternatives(hik::pfnc::YUV422_8) == std::vector<int64_t>{ hik::pfnc::RGB8, hik::pfnc::BGR8 });
+}
 
 TEST_CASE("nearestOnGrid snaps to the closest grid point inside the range", "[camera]")
 {

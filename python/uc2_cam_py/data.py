@@ -28,8 +28,9 @@ class ImgData:
     """One image from the camera's ring buffer.
 
     ``data`` is a **zero-copy, read-only** numpy view onto the ring slot, always
-    three-dimensional: shape ``(H, W, C)`` with C = 1 (mono, raw Bayer) or 3
-    (RGB/BGR), dtype ``uint8`` or ``uint16``. ``data[..., 0]`` is the 2D view of
+    three-dimensional: shape ``(H, W, C)`` with C = 1 (mono, raw Bayer), 2 (raw
+    YUV 4:2:2 of a V4L2 camera: Y and U/V for YUYV) or 3 (RGB/BGR), dtype
+    ``uint8`` or ``uint16``. ``data[..., 0]`` is the 2D view of
     a single channel, again without a copy. The view keeps the buffer memory
     alive, also after the camera was closed. In the default overwrite mode the
     camera may recycle the slot while you are still reading it - call
@@ -86,7 +87,8 @@ class ImgData:
         area it covers, partly covered pixels by their share. This works for any
         factor and averages noise instead of dropping pixels. Enlarging repeats
         pixels; pixels on the border between two source pixels mix them. Bayer
-        images are demosaiced (bilinear) first.
+        images are demosaiced (bilinear) first; YUV 4:2:2 images (``YUV422_8``,
+        ``YUV422_8_UYVY``) are converted to colour with BT.601 (limited range).
 
         Args:
             scale_width: Target width in pixels, 1 .. ``MAX_UPSCALE * width``. The
@@ -99,10 +101,11 @@ class ImgData:
                 0..65535 for uint16 data of unknown format.
             channels: Which source channels are shown. ``k``: grey from channel k.
                 ``(r, g, b)``: channel indices for R, G, B, None for black. None:
-                by the pixel format (BGR8 is swapped to RGB), otherwise grey from
-                channel 0 for one or two channels (for YUYV the luma) and channels
-                0, 1, 2 for three or more. Not allowed for Bayer formats.
-            pixel_format: E.g. ``"Mono12"``, ``"BayerRG8"``, ``"BGR8"``. None: the
+                by the pixel format (BGR8 is swapped to RGB, YUV becomes colour),
+                otherwise grey from channel 0 for one or two channels and channels
+                0, 1, 2 for three or more. Not allowed for Bayer formats; for YUV
+                formats only ``0``: the luma Y as grey.
+            pixel_format: E.g. ``"Mono12"``, ``"BayerRG8"``, ``"BGR8"``, ``"YUV422_8"``. None: the
                 format of the camera session the image comes from; for an
                 ``ImgData`` not read from a camera, it follows from dtype and
                 channel count. An unknown name is logged as a warning (once) and
@@ -115,7 +118,8 @@ class ImgData:
         Raises:
             TypeError: ``data`` is not uint8/uint16, or an argument has the wrong type.
             ValueError: An argument is out of range, the pixel format does not
-                fit ``data``, or a Bayer image is smaller than 2 x 2.
+                fit ``data``, a Bayer image is smaller than 2 x 2, or a YUV image
+                has an odd width.
         """
         args = self._to_rgba_args(scale_width, value_range=value_range, channels=channels, pixel_format=pixel_format)
         return _hik.to_rgba(*args)
@@ -144,8 +148,9 @@ class ImgData:
 
         fmt = self._resolve_format(pixel_format, data)
         bits = fmt.bits if fmt is not None else 8 * data.itemsize
-        layout = fmt.layout if fmt is not None else "channels"
-        channel_map = _channel_map(channels, nch, fmt)
+        layout, channel_map = _layout_and_map(channels, nch, fmt)
+        if layout.startswith("yuv422") and width % 2:
+            raise ValueError(f"a YUV 4:2:2 image needs an even width, got {width}")
         lo, hi, auto = _value_range(value_range, bits)
         out_width, out_height = _target_size(scale_width, width, height)
         return (np.ascontiguousarray(data), layout, channel_map, out_width, out_height, lo, hi, auto)
@@ -191,13 +196,16 @@ class ImgData:
 
 @dataclass(frozen=True)
 class _PixelFormat:
-    layout: str                        #: "channels" or "bayer_rg" / "bayer_gr" / "bayer_gb" / "bayer_bg"
+    layout: str                        #: "channels", "bayer_rg|gr|gb|bg" or "yuv422_yuyv|uyvy"
     bits: int                          #: significant bits per sample
     channels: int                      #: samples per pixel
     channel_map: tuple[int, int, int]  #: default source channel of R, G, B
 
 
-_FORMAT_RE = re.compile(r"Mono(?P<mono>8|10|12|16)|Bayer(?P<bayer>RG|GR|GB|BG)(?P<bbits>8|10|12|16)|(?P<rgb>RGB|BGR)8")
+_FORMAT_RE = re.compile(
+    r"Mono(?P<mono>8|10|12|16)|Bayer(?P<bayer>RG|GR|GB|BG)(?P<bbits>8|10|12|16)|(?P<rgb>RGB|BGR)8"
+    r"|(?P<yuv>YUV422_8(?P<uyvy>_UYVY)?)"
+)
 
 
 @functools.lru_cache(maxsize=64)
@@ -210,6 +218,9 @@ def _parse_pixel_format(name: str) -> _PixelFormat | None:
         return _PixelFormat("channels", int(m["mono"]), 1, (0, 0, 0))
     if m["bayer"]:
         return _PixelFormat("bayer_" + m["bayer"].lower(), int(m["bbits"]), 1, (0, 0, 0))
+    if m["yuv"]:
+        # channel_map: where Y sits, for channels=0 (luma only).
+        return _PixelFormat("yuv422_uyvy", 8, 2, (1, 1, 1)) if m["uyvy"] else _PixelFormat("yuv422_yuyv", 8, 2, (0, 0, 0))
     return _PixelFormat("channels", 8, 3, (0, 1, 2) if m["rgb"] == "RGB" else (2, 1, 0))
 
 
@@ -246,6 +257,17 @@ def _channel(value: Any, nch: int) -> int:
     if not 0 <= value < nch:
         raise ValueError(f"channel index {value} out of range for an image with {nch} channel(s)")
     return int(value)
+
+
+def _layout_and_map(channels: Any, nch: int, fmt: _PixelFormat | None) -> tuple[str, tuple[int, int, int]]:
+    """The colour layout and the source channel shown as R, G, B (-1 = black)."""
+    if fmt is not None and fmt.layout.startswith("yuv422"):
+        if channels is None:
+            return fmt.layout, (0, 0, 0)    # converted to colour; the map is not used
+        if _is_int(channels) and channels == 0:
+            return "channels", fmt.channel_map   # luma only: grey from the Y channel
+        raise ValueError("for a YUV 4:2:2 format, channels must be None (colour) or 0 (luma)")
+    return (fmt.layout if fmt is not None else "channels"), _channel_map(channels, nch, fmt)
 
 
 def _channel_map(channels: Any, nch: int, fmt: _PixelFormat | None) -> tuple[int, int, int]:

@@ -215,6 +215,21 @@ def test_rgb_recordings_keep_their_three_samples(tmp_path) -> None:
         assert pixels.find("ome:Channel", OME).get("SamplesPerPixel") == "3"
 
 
+def test_two_channel_recordings_are_grey_with_an_extra_sample_not_rgb(tmp_path) -> None:
+    """Raw YUV 4:2:2 of a V4L2 camera: (H, W, 2). RGB needs three samples."""
+    frames = np.random.default_rng(2).integers(0, 255, (3, 6, 4, 2), dtype=np.uint8)
+    _write_uc2rb(tmp_path / "yuyv.uc2rb", frames)
+    with exporter.export_as_ome_tiff(tmp_path / "yuyv.uc2rb") as tif:
+        page = tif.pages[0]
+        assert page.photometric == tifffile.PHOTOMETRIC.MINISBLACK
+        assert page.samplesperpixel == 2
+        assert tuple(page.extrasamples) == (tifffile.EXTRASAMPLE.UNSPECIFIED,)
+        assert page.shape == (6, 4, 2)
+        assert np.array_equal(np.stack([p.asarray() for p in tif.pages]), frames)
+        pixels = ET.fromstring(tif.ome_metadata).find("ome:Image/ome:Pixels", OME)
+        assert (pixels.get("SizeC"), pixels.get("Interleaved")) == ("2", "true")
+
+
 def test_lost_frames_show_as_gaps_in_the_sequence(tmp_path) -> None:
     frames = np.zeros((3, 4, 4, 1), np.uint16)
     _write_uc2rb(tmp_path / "gap.uc2rb", frames, sequences=[5, 6, 9])

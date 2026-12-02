@@ -137,7 +137,9 @@ def export_as_ome_tiff(
                 f"they were written); they are exported, marked \"torn\" in their frame annotation")
         xml = _ome_xml(meta, records, source)
         session_json = json.dumps(_session_fields(meta, source))
-        rgb = meta.channels > 1
+        # One channel: grey pages. Three: RGB. Any other count (2 = raw YUV 4:2:2
+        # of a V4L2 camera): grey with extra samples - not RGB, which needs 3.
+        page = _page_options(meta.channels)
         bigtiff = len(records) * meta.frame_bytes + len(xml) > _BIGTIFF_ABOVE
 
         # Into a temporary file first: an interrupted export leaves no half-written OME-TIFF.
@@ -152,8 +154,8 @@ def export_as_ome_tiff(
                     # One write per image: tifffile puts the extratags of a contiguous
                     # series on its first page only, but every page carries its own header.
                     tw.write(
-                        frame if rgb else frame[..., 0],
-                        photometric="rgb" if rgb else "minisblack",
+                        frame[..., 0] if meta.channels == 1 else frame,
+                        **page,
                         description=xml if t == 0 else None,
                         metadata=None,
                         software=f"uc2_cam_py {_hik.__version__}",
@@ -164,6 +166,16 @@ def export_as_ome_tiff(
             part.unlink(missing_ok=True)
             raise
     return tifffile.TiffFile(target)
+
+
+def _page_options(channels: int) -> dict[str, Any]:
+    """TIFF page options for an image of ``channels`` interleaved samples per pixel."""
+    if channels == 1:
+        return {"photometric": "minisblack"}
+    if channels == 3:
+        return {"photometric": "rgb"}
+    # Grey plus channels - 1 unspecified extra samples, interleaved (SamplesPerPixel = channels).
+    return {"photometric": "minisblack", "planarconfig": "contig", "extrasamples": ("unspecified",) * (channels - 1)}
 
 
 # ---------------------------------------------------------------------------

@@ -1,16 +1,15 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-12-02 · Branch `main` · HEAD `30f9d21` (Full-Policy aus Python, committet).
-`VERSION` = 2.4.0. Uncommittet ist der oberste Eintrag, das Release 2.4.0. Der Tag `v2.4.0` fehlt
-noch und kommt nach dem Commit. Die Dateien unter `.claude/` stehen in `.gitignore`, daher `git add -f`.
+**Stand:** 2026-12-02 · Branch `main` · HEAD `9e46661` (Release 2.4.0, Tag `v2.4.0`, gepusht).
+`VERSION` = 2.5.0, uncommittet: der oberste Eintrag (Vendor V4L2, B1). Die Dateien unter
+`.claude/` stehen in `.gitignore`, daher `git add -f`.
 Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
-`v2.2.2` (`390c860`), `v2.4.0` ausstehend. **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die
-Nummer 2.3.0 wird nicht wieder vergeben.
-**Nächster Schritt:** Teil B des V4L2-Plans, also die Integration der USB-Webcam als Vendor
-„V4L2“ (openPoints.md, Punkt „V4L2-Vendor (USB-Webcam), Teil B“). Er wartet auf die ausdrückliche
-Freigabe des Nutzers.
+`v2.2.2` (`390c860`), `v2.4.0` (`9e46661`); `v2.5.0` folgt dem Commit. **`v2.3.0` ist verworfen**
+und auf GitHub gelöscht. Die Nummer 2.3.0 wird nicht wieder vergeben.
+**Nächster Schritt:** 2.5.0 committen und taggen (Nutzer). Danach B2 des V4L2-Plans, die
+Regler-API (openPoints.md, „V4L2-Vendor …, Teil B2“); sie wartet auf die ausdrückliche Freigabe.
 **Alle offenen Punkte** stehen mit Datum und Dringlichkeit in [openPoints.md](openPoints.md).
-**Letzte Arbeitsschritte:** Release 2.4.0. Davor `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
+**Letzte Arbeitsschritte:** Vendor „V4L2“ (USB-Webcams, B1) mit YUV in `to_rgba`, Version 2.5.0. Davor Release 2.4.0. Davor `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
 durch alle Schichten, dazu das Wait-Gate eines Shared-Memory-Rings, das jetzt auch über
 Prozessgrenzen aufwacht (IPC-Protokoll 4). Davor zerrissene Datensätze mit `kFlagTorn` markiert, das Verlust-Log
 zusammengefasst, ARM-Checkliste §11 zum langen SD-Lauf. Davor ARM-Checkliste §5/§9 (udev-Regel,
@@ -36,9 +35,98 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ## Umgesetzte Pläne (neueste zuerst)
 
+### Vendor „V4L2“ (USB-Webcams), B1: Kamera, Aufzählung, Python-Vendor, YUV in `to_rgba` — Version 2.5.0 — 2026-12-02
+
+**Implementiert:** ja · **Committet:** nein
+
+- **Plan:** `~/.claude/plans/vast-fluttering-crayon.md`, am 2026-12-02 an den Stand 2.4.0
+  angepasst und für A2 und B1 freigegeben. B2 (Regler-API) wartet → openPoints.md.
+- **Prüfung des alten Plans gegen 2.4.0:** umsetzbar.
+  - `CameraBase`-Hooks, `deliverFrame()`, `Worker::open()` und die Fixture waren unverändert.
+  - Angepasst: die Version (2.5.0, weil 2.4.0 vergeben ist), B2 wird IPC-Protokoll 5.
+  - YUV-Farbe kommt über `to_rgba` (C++) statt über einen numpy-Helfer.
+  - Der Export bei C = 2 schrieb „RGB“ mit 2 Samples.
+  - Zusammenspiel mit `full_policy="wait"`.
+- **A2:** `Examples/v4l2_raw_frames.py` nahm `/dev/video5`; die Kamera hing nach dem Umstecken an
+  `video4`, und `video5` war ihr Metadatenknoten. Ohne `--device` nimmt das Skript jetzt die erste
+  USB-Kamera unter `/dev/v4l/by-id`.
+- **Abweichung vom Plan, mit Grund:** Den Treiber-Zeitstempel (Belichtungsbeginn) habe ich
+  **nicht** in `time_before_ns` gelegt; `deliverFrame()` bleibt ohne Zeitstempel-Parameter.
+  - §7.3 der Schnittstelle legt `time_before_ns` als Ankunft am Host fest.
+  - `CharacterizePerformance.py` misst damit die Kopierzeit.
+  - Für den Belichtungsbeginn bräuchte es ein Feld im Frame-Header → openPoints.md,
+    „Geräte-Zeitstempel …“.
+- **C++:**
+  - `V4l2Device.h/.cpp`: FourCC ↔ PFNC, `scanNodes()` (sysfs, by-id, by-path), `listDevices()`
+    (nur USB-Bildknoten mit Rohformat), `Device` (QUERYCAP, Formate, S_FMT ohne Zeilen-Padding,
+    S_PARM, Regler, 4 mmap-Puffer, `poll` mit `eventfd`, DQBUF/QBUF), `framesDroppedBetween()`.
+  - `V4l2Camera.h/.cpp`:
+    - Öffnen über `device`, `serial` (nicht eindeutig → `ValueError`), `index` oder die erste
+      Kamera.
+    - Format, Größe und Rate beim Öffnen. Belichtung (100 µs ↔ ms, Automatik Aperture Priority).
+    - Bildrate nur unter den angebotenen Raten; einstellbar erst ab zwei. Neustart des Streams,
+      weil UVC die Rate sonst mit EBUSY ablehnt.
+    - Bilder mit Fehler-Flag zählen über `countRejected()` als verworfen.
+    - Sequenzlücken im Log: die erste sofort, dann höchstens alle 5 s, der Rest beim Stopp.
+    - ENODEV → `reportDeviceLost()`.
+  - `CameraBase`: `reportDeviceLost()`, ohne `m_mtx`, weil ein `stop()` darauf wartet.
+    - Wer die aktive Ring-Adresse per `exchange` bekommt, beendet die Sitzung.
+    - `startLocked()` setzt `m_running` jetzt vor `doStartStream()`. Ein Gerät, das schon beim
+      Start verloren geht, lässt ihn damit nicht auf `true` stehen.
+  - `countRejected()`.
+  - `pixelLayout`: YUV422_8/_UYVY als 2 × uint8. `HikCamera` stellt YUV weiter auf RGB8/BGR8 um;
+    nur ohne Alternative bleibt es roh.
+  - `to_rgba`: `ColorLayout::Yuv422Yuyv/Uyvy`, `yuv422Row()` (BT.601, begrenzter Bereich).
+    - Für alle Kernel-Sätze ist es derselbe Code, also bitgleich ohne SIMD.
+    - Mit SIMD-Abbildung 2,7 ms für 1920×1200. Die skalare Abbildung braucht bei zufälligen
+      Daten 20,8 ms, weil viele Werte außerhalb von RGB liegen und das Klemmen verzweigt.
+  - `CamWorker`: Zweig `"V4L2"`. Das IPC bleibt bei Protokoll 4.
+  - CMake: `HIK_V4L2` = AUTO/ON/OFF. Bindings: `V4l2Camera`, `list_v4l2_devices`, `HAVE_V4L2`.
+- **Python:**
+  - `v4l2.py` (`V4L2Camera`, Optionen `device`, `pixel_format`, `width`, `height`,
+    `frame_rate`).
+  - `CameraInfo.device`, `"USB2"` in `CONNECTION_TYPES`.
+  - `data.py`: YUV im Formatparser; `channels=0` zeigt die Helligkeit.
+  - Vorschau: bei C = 2 die Helligkeit.
+  - `exporter`: C ∉ {1, 3} als MinIsBlack mit ExtraSamples.
+- **Tests:**
+  - C++ `test_v4l2.cpp`: Formate, Geschwindigkeit, Lücken, erfundener sysfs-/dev-Baum,
+    Nicht-Gerät.
+  - C++ `test_v4l2_hw.cpp`: `[hardware][v4l2]`, Gerät aus `UC2_V4L2_DEVICE` oder das erste
+    gefundene.
+  - YUV in `test_image_convert.cpp`; `reportDeviceLost` mit `FakeCamera` in
+    `test_simcamera.cpp`.
+  - Python `test_v4l2.py`, dazu YUV in `test_to_rgba`, `test_exporter`, `test_display`.
+  - Die Fixture `camera` hat `V4L2` und `V4L2-in-process` mit den Markern `hardware` und `v4l2`.
+  - Angepasst: drei allgemeine Tests (Kanalzahl aus dem Pixelformat, Vendor-Liste, feste
+    Bildraten) und zwei in `test_init.py` (ohne MVS gibt es jetzt auch V4L2).
+- **Geprüft (x86, Fedora, USB Camera3 `0bda:5858` an USB 3 und die eingebaute „HD Webcam“ an
+  USB 2):**
+  - `uv run all_tests` mit `UC2_V4L2_DEVICE` = USB Camera3: C++ 185/185, Python 482 bestanden,
+    41 übersprungen.
+  - `uv run py_versions` (3.12.13, 3.13.13, 3.14.10, 3.15.2): je 482 bestanden, 41
+    übersprungen.
+  - `py_tests -m v4l2` auch mit der Laptop-Kamera (640×480, nur 30 Bilder/s): 56 bestanden,
+    8 übersprungen.
+  - Am Gerät:
+    - 1080p60 YUYV ohne Lücke, `to_rgba` farbig, `channels=0` gleich Y.
+    - Belichtung 10 ms manuell (Y ≈ 99 statt ≈ 145), Rate 60 → 30 im Lauf in 0,18 s.
+    - Aufnahme → OME-TIFF (1080, 1920, 2).
+    - `wait` mit festgehaltenem Bild: Lücken am Gerät geloggt.
+  - ASan (`ctest --preset asan`, mit Webcam): 187/187; übersprungen nur die vier
+    HikCamera-Tests (keine HikRobot-Kamera). Debug danach ebenfalls 187/187 (mit den beiden
+    `FakeCamera`-Tests). `uvx ruff check` sauber.
+  - **Nicht geprüft:** Abziehen im Betrieb (nur mit `FakeCamera`), Pi (ARM §12), andere Formate
+    als YUYV.
+- **Befehle für den Nutzer:**
+  - `git add -u` und dann die 8 neuen Dateien (`core/include/V4l2*.h`, `core/src/V4l2*.cpp`,
+    `core/tests/test_v4l2*.cpp`, `python/uc2_cam_py/v4l2.py`, `tests/test_v4l2.py`).
+  - Commit, dann `git tag -a v2.5.0 -m "uc2_cam_py 2.5.0"`, `git push --follow-tags`.
+  - `.claude/openPoints.md` ist bisher nicht in git (ignoriert); nur auf Wunsch mit `git add -f`.
+
 ### Release 2.4.0 — 2026-12-02
 
-**Implementiert:** ja · **Committet:** nein (Tag `v2.4.0` danach)
+**Implementiert:** ja · **Committet:** ja (`9e46661`, Tag `v2.4.0`, gepusht)
 
 - **Inhalt:** Alles, was seit 2.2.2 unter `[Unreleased]` stand:
   - `ImgData.to_rgba()`
@@ -1637,6 +1725,8 @@ uv run py_tests [pytest-Args]     # 401 Tests, ~40 s (Hardware überspringt sich
 uv run c_tests [ctest-Args]       # build/debug ggf. konfigurieren, bauen, ctest --preset debug
 uv run all_tests                  # beides; beide laufen immer, Exit-Code ≠ 0 bei einem Fehlschlag
 uv run py_versions [3.N …] [pytest-Args]   # pytest unter 3.12 … 3.15, je eine venv in build/venv-py<v>
+uv run py_tests -m v4l2           # nur die Webcam; Gerät: UC2_V4L2_DEVICE=/dev/v4l/by-id/…, sonst die erste
+build/debug/core/tests/hikcam_core_tests "[v4l2]"   # C++-Tests der V4L2-Schicht (mit Gerät auch [hardware])
 ```
 
 `py_versions` liest die Versionen aus `requires-python` (Form `>=3.A,<3.B`). Je Version:

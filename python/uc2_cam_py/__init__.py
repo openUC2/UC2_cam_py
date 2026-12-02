@@ -15,7 +15,8 @@ ring buffer, optional recording to disk and zero-copy image access::
 The three ways to get the newest image - polling, waiting, callback - are shown
 in ``Examples/newest_image.py``.
 
-Vendors: "HikRobot" (MVS SDK) and "Simulated" (synthetic images, no hardware).
+Vendors: "HikRobot" (MVS SDK), "Simulated" (synthetic images, no hardware) and
+"V4L2" (USB webcams, images stored raw).
 The interface specification is ``Docs/UC2_cam_py_interface.md``.
 
 Importing the package initialises the MVS SDK (finalised at interpreter exit)
@@ -45,6 +46,7 @@ from .camera import (
 from .data import ImgData, ImgMetaData
 from .hikrobot import HikRobotCamera, no_mvs_message
 from .simulated import SimulatedCamera
+from .v4l2 import V4L2Camera
 
 #: Version of the package (SemVer, from the file VERSION). Taken from the compiled
 #: module, so it is the version of the C++ code actually loaded.
@@ -59,6 +61,7 @@ __all__ = [
     "ImgMetaData",
     "HikRobotCamera",
     "SimulatedCamera",
+    "V4L2Camera",
     "DeviceInfo",
     "list_devices",
     "run_connection_test",

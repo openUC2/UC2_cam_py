@@ -10,8 +10,9 @@ buffer, recording to disk and zero-copy image access.
   read images as numpy arrays without copying, record to disk. The full
   specification is [Docs/UC2_cam_py_interface.md](Docs/UC2_cam_py_interface.md).
 - **Vendors:** HikRobot cameras (GigE Vision and USB3 Vision, via the MVS SDK that ships
-  with the project in `External/hik/MVS`) and a **simulated camera** for development and
-  tests without hardware.
+  with the project in `External/hik/MVS`), **USB webcams** through the kernel's V4L2
+  interface (vendor `"V4L2"`, images stored raw, also on a Raspberry Pi) and a
+  **simulated camera** for development and tests without hardware.
 - **One process per camera** (default): each camera runs in a process of its own
   (`uc2_cam_worker`), so several cameras spread over the CPU cores by themselves and a
   crashing camera SDK cannot take your application down. Images are still read zero-copy,
@@ -35,6 +36,8 @@ UC2_cam_py/
 │   │   ├── CameraBase.h      #     vendor-neutral camera + ring-buffer acquisition
 │   │   ├── HikCamera.h       #     HikRobot implementation (MVS SDK)
 │   │   ├── SimCamera.h       #     simulated camera (walking Gaussian spot)
+│   │   ├── V4l2Camera.h      #     V4L2 implementation (USB webcams, images raw)
+│   │   ├── V4l2Device.h      #     thin V4L2 wrapper (enumerate/formats/controls/mmap)
 │   │   ├── UC2_RingBuff.h    #     ring buffer + disk streamer (heap or shared memory)
 │   │   ├── RemoteCamera.h    #     a camera in its own process, seen from the application
 │   │   ├── CamWorker.h       #     the camera process (serves one camera)
@@ -61,6 +64,7 @@ UC2_cam_py/
 │   ├── data.py               #   ImgData, ImgMetaData
 │   ├── hikrobot.py           #   HikRobot vendor class (+ model table)
 │   ├── simulated.py          #   simulated vendor class
+│   ├── v4l2.py               #   V4L2 vendor class (USB webcams)
 │   ├── _preview.py           #   live-view window behind create_camera(debug_window=True)
 │   ├── _callback.py          #   the thread behind Camera.set_image_callback()
 │   ├── _process.py           #   starts the camera process (separate_process=True)
@@ -148,14 +152,19 @@ sequenceDiagram
   (`MVS-<version>_Linux_<arch>_<date>.zip`, x86_64 and/or aarch64) into `External/hik/`
   and run `uv run fetch_mvs` once; see [External/hik/README.md](External/hik/README.md).
   **Without it** everything still builds - CMake warns - but without HikRobot support: only
-  the `"Simulated"` camera is available, importing `uc2_cam_py` logs an ERROR saying so and
-  why, `vendors()` lists only `"Simulated"`, and `create_camera(vendor="HikRobot")` (the
+  the `"Simulated"` camera and USB webcams (`"V4L2"`) are available, importing `uc2_cam_py`
+  logs an ERROR saying so and why, `vendors()` leaves `"HikRobot"` out, and
+  `create_camera(vendor="HikRobot")` (the
   default vendor) raises `RuntimeError`. After `fetch_mvs`, build again / reinstall the package.
   The same holds for an SDK that is there but does not fit: CMake compiles the code that uses
   the SDK and links against its library once at configure time (`core/cmake/MvsProbe.cmake`,
   cached until SDK or code change). The CMake switch `HIK_MVS` decides: `AUTO` (default: use
   the SDK if it is there and fits), `ON` (required: missing or unfit is an error), `OFF`
   (build without it).
+- **USB webcams (V4L2)** need only the kernel header `linux/videodev2.h` (package
+  `linux-libc-dev` on Debian/Raspberry Pi OS, `kernel-headers` on Fedora), which a compiler
+  setup usually brings. The CMake switch `HIK_V4L2` works like `HIK_MVS`: `AUTO` (default),
+  `ON`, `OFF`. The user needs access to `/dev/video*` (group `video`, or the seat's ACL).
 - **Another SDK, e.g. from a package that depends on uc2_cam_py:** `MVS_ROOT` points the build
   at it instead of `External/hik/MVS`. If it is missing or does not fit, the build still
   succeeds without HikRobot support, and the import ERROR names the reason:
@@ -295,14 +304,14 @@ uv run python Examples/CharacterizePerformance.py --help      # images, buffer s
 
 Raw frames of a V4L2 camera (a USB webcam, also on a Raspberry Pi) are saved by
 `Examples/v4l2_raw_frames.py`. It talks to V4L2 directly (ioctl + mmap, no `v4l2-ctl` or
-OpenCV) and is not part of the package's camera interface, which has no V4L2 vendor yet.
+OpenCV), without the package's camera interface - a quick look at what a camera delivers.
 Each frame is written unchanged (e.g. YUYV, two bytes per pixel), with `frames.json` for
 format and timestamps. The first `--skip` frames (default 60) are thrown away, because a
 camera regulating its exposure delivers black or white frames for about a second after
 the start:
 
 ```bash
-uv run python Examples/v4l2_raw_frames.py --list      # formats, sizes, frame rates, controls of /dev/video5
+uv run python Examples/v4l2_raw_frames.py --list      # formats, sizes, frame rates, controls of the first USB camera
 uv run python Examples/v4l2_raw_frames.py             # 10 frames YUYV 1920x1080 to ./Examples/V4L2Frames
 uv run python Examples/v4l2_raw_frames.py --device /dev/v4l/by-id/... --size 640x480 --frames 100 --tiff
 ```
@@ -320,8 +329,29 @@ with uc2_cam_py.create_camera(vendor="Simulated", start_on_init=True, store_imag
 ```
 
 `uc2_cam_py.list_cameras()` lists every camera that can be opened, over all vendors
-(`CameraInfo`: vendor, model, serial, connection type); open one with
-`create_camera(vendor=info.vendor, serial=info.serial)`.
+(`CameraInfo`: vendor, model, serial, connection type, and for a webcam its stable `device`
+path); open one with `create_camera(vendor=info.vendor, serial=info.serial)`.
+
+**USB webcams (vendor `"V4L2"`).** Any webcam the kernel drives with `uvcvideo` works, on a PC
+and on a Raspberry Pi, without extra libraries. Its images are stored raw, as the camera
+delivers them: YUYV as `uint8 (H, W, 2)` with `pixel_format` `"YUV422_8"`; `to_rgba()` shows
+them in colour. Open it by its stable name (`/dev/videoN` changes when it is plugged in again);
+format, size and frame rate are chosen when opening, gain in dB, binning and ROI do not exist
+(details: [interface spec §8](Docs/UC2_cam_py_interface.md#8-vendors)):
+
+```python
+cams = [c for c in uc2_cam_py.list_cameras() if c.vendor == "V4L2"]
+# Largest size, fastest rate; or e.g. width=1280, height=720, frame_rate=30, pixel_format="YUYV".
+with uc2_cam_py.create_camera(vendor="V4L2", device=cams[0].device,   # /dev/v4l/by-id/...
+                              start_on_init=True, store_image_data=False) as cam:
+    img = cam.wait_for_image(timeout_s=2.0)
+    print(cam.pixel_format, img.data.shape)  # YUV422_8 (1080, 1920, 2)
+    rgba = img.to_rgba(960)                  # colour, 960 wide
+```
+
+1080p60 YUYV is about 250 MB/s: on a Pi it needs a USB 3 port, and a recording at that rate
+an SSD, not an SD card. The first second after the start may be black or white while the
+camera's automatic exposure settles.
 
 Interactive live view: `uv run main` (or `uv run python -m uc2_cam_py`) lists the cameras, opens the one
 whose index you type and shows each new image in the debug window (nothing is written
@@ -446,7 +476,9 @@ Without presets, the core alone: `cmake -S core -B build/core -DHIK_BUILD_TESTS=
 The C++ unit tier (ring buffer, camera helpers, logging, the simulated camera
 end to end, error-code mapping, headless `ImageWindow`, SDK init) needs no
 camera. The `[hardware]` tests (built by the presets) open a HikRobot camera
-through `MvsCamera` and `HikCamera` and SKIP themselves when none is connected.
+through `MvsCamera` and `HikCamera`, and a USB webcam through `V4l2Camera`
+(`UC2_V4L2_DEVICE`, else the first one found); they SKIP themselves when none is
+connected. `uv run py_tests -m v4l2` runs the Python tests on the webcam.
 
 ## Versioning
 

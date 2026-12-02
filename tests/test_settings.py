@@ -48,7 +48,13 @@ def test_frame_rate_round_trip_and_clamping(camera) -> None:
     lo, hi = camera.range_frame_rate_per_sec
     want = min(10.0, (lo + hi) / 2)
     camera.frame_rate_per_sec = want
-    assert camera.frame_rate_per_sec == pytest.approx(want, rel=0.1)
+    got = camera.frame_rate_per_sec
+    if camera.vendor == "V4L2":
+        # Discrete rates only (e.g. 30 and 60): the nearest one is taken, at least as near as lo or hi.
+        assert lo <= got <= hi
+        assert abs(got - want) <= min(abs(lo - want), abs(hi - want)) + 1e-6
+    else:
+        assert got == pytest.approx(want, rel=0.1)
     camera.frame_rate_per_sec = hi * 10
     assert camera.frame_rate_per_sec == pytest.approx(hi, rel=0.05)
 

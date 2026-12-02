@@ -63,7 +63,8 @@ allow-dict-calls-with-keyword-arguments = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "hardware: requires a connected HikRobot/MVS camera",
+    "hardware: requires a connected camera (HikRobot/MVS, or a V4L2 webcam)",
+    "v4l2: requires a connected V4L2 camera (USB webcam); also marked hardware",
     "display: opens a preview window (skipped without DISPLAY/WAYLAND_DISPLAY)",
 ]
 

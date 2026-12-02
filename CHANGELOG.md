@@ -4,6 +4,53 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (see "Versioning" in the README).
 
+## [2.5.0] - 2026-12-02
+
+### Added
+
+- **USB webcams: the vendor `"V4L2"` (`V4L2Camera`).** Any camera the Linux kernel drives with
+  `uvcvideo` (or another single-planar V4L2 capture device), through the kernel's own interface
+  `linux/videodev2.h` - no extra library, the same on x86-64 and on a Raspberry Pi.
+  - **Images are stored raw**, as the camera delivers them: YUYV as `uint8 (H, W, 2)`
+    (`pixel_format` `"YUV422_8"`), UYVY, GREY/Y10/Y12/Y16, RGB3/BGR3 and Bayer as the matching
+    PFNC formats. Compressed formats (MJPG, H264) are not offered.
+  - Selection by `device` (vendor option; best the stable `/dev/v4l/by-id/...`, else
+    `/dev/v4l/by-path/...`), `serial` or `index`; `connection_type` `"USB3"`/`"USB2"` filters. A
+    serial number several cameras share raises `ValueError`. Vendor options `pixel_format`,
+    `width`, `height` and `frame_rate`, chosen when opening.
+  - Exposure in ms and automatic; frame rate among the rates the camera offers (a running UVC
+    stream is restarted for a new rate, in the same session). No gain in dB, binning, ROI or
+    trigger.
+  - Frames the driver marks as broken (often the first after the start) are not stored; frames
+    the driver drops because the host fell behind (e.g. `full_policy="wait"`) are logged. An
+    unplugged camera ends the acquisition with an ERROR; waits return at once (not yet tried by
+    unplugging a camera).
+  - `list_cameras()` lists the USB webcams; `CameraInfo` has the new field `device` (their path,
+    `None` for the other vendors). `CONNECTION_TYPES` has `"USB2"`.
+  - In both process models; the IPC protocol stays version 4 (the options travel as text).
+  - C++: `V4l2Device.h` (enumeration, formats, controls, mmap streaming), `V4l2Camera.h`; CMake
+    switch `HIK_V4L2` (`AUTO`/`ON`/`OFF`), `_hik.HAVE_V4L2`, `_hik.list_v4l2_devices()`.
+  - Interface spec §8, README, ARM checklist §12.
+- **`ImgData.to_rgba` converts YUV 4:2:2 to colour** (`YUV422_8`, `YUV422_8_UYVY`; BT.601,
+  limited range); `channels=0` shows the luma. The debug window shows the luma of a two-channel
+  image instead of its mean with the chroma.
+- `CameraBase`: `reportDeviceLost()` (a device's thread ends the session at once) and
+  `countRejected()`.
+
+### Changed
+
+- **YUV422 can be stored raw** (2 x uint8). A HikRobot camera with a YUV format is still switched
+  to RGB8/BGR8 as before; only one that offers neither is now stored raw instead of failing.
+- **The OME-TIFF export writes images that are not 1 or 3 channels as grey pages with extra
+  samples**, no longer as "RGB" with the wrong number of samples (which viewers rejected).
+- `Examples/CharacterizePerformance.py` also times `to_rgba` on a synthetic YUYV image.
+
+### Fixed
+
+- `Examples/v4l2_raw_frames.py` took `/dev/video5` as its default device, which after plugging
+  the camera in again was its metadata node. Without `--device` it now takes the first USB
+  camera under `/dev/v4l/by-id`.
+
 ## [2.4.0] - 2026-12-02
 
 ### Added

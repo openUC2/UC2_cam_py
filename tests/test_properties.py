@@ -55,7 +55,7 @@ def test_pixel_geometry(camera) -> None:
 
 def test_identity_properties(camera) -> None:
     assert camera.connection_type in CONNECTION_TYPES
-    assert camera.vendor in ("Simulated", "HikRobot")
+    assert camera.vendor in ("Simulated", "HikRobot", "V4L2")
     assert isinstance(camera.serial, str) and camera.serial
     assert isinstance(camera.index, int) and camera.index >= 0
     assert camera.buffer_size == BUFFER

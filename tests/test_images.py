@@ -9,7 +9,7 @@ import pytest
 
 from uc2_cam_py import ImgData
 
-from conftest import BUFFER, wait_for_frames
+from conftest import BUFFER, channels_of, wait_for_frames
 
 
 def _centroid(img: np.ndarray):
@@ -44,7 +44,7 @@ def test_last_image_is_imgdata_with_consistent_times(camera) -> None:
     assert a.time_before_ns <= a.time_after_ns
     assert a.time_ns == (a.time_before_ns + a.time_after_ns) // 2
     assert a.slot == a.sequence % BUFFER
-    assert a.data.shape == (camera.image_size[1], camera.image_size[0], 1)
+    assert a.data.shape == (camera.image_size[1], camera.image_size[0], channels_of(camera))
     time.sleep(0.1)
     b = camera.get_last_image()
     assert b.sequence > a.sequence

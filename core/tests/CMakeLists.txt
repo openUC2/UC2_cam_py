@@ -41,9 +41,17 @@ if(HIK_HAVE_MVS)
         test_roi_align.cpp)
 endif()
 
+# The V4L2 layer (USB webcams): only in a build with it.
+if(HIK_HAVE_V4L2)
+    list(APPEND HIK_TEST_SOURCES test_v4l2.cpp)
+endif()
+
 # Camera-dependent integration tests (opt-in).
 if(HIK_ENABLE_HARDWARE_TESTS AND HIK_HAVE_MVS)
     list(APPEND HIK_TEST_SOURCES test_capture_hw.cpp)
+endif()
+if(HIK_ENABLE_HARDWARE_TESTS AND HIK_HAVE_V4L2)
+    list(APPEND HIK_TEST_SOURCES test_v4l2_hw.cpp)   # SKIPs without a USB webcam
 endif()
 
 add_executable(hikcam_core_tests ${HIK_TEST_SOURCES})

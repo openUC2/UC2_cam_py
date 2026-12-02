@@ -2,8 +2,8 @@
 
 The only public way to open a window is ``create_camera(..., debug_window=True)``,
 which runs a :class:`DebugWindow`. It uses the X11 window of the C++ core (no
-extra dependency). Images are reduced to an 8-bit grey view: colour is averaged,
-the contrast is stretched from the image minimum to its maximum, and the image
+extra dependency). Images are reduced to an 8-bit grey view: colour is averaged
+(raw YUV 4:2:2 shows its luma), the contrast is stretched from the image minimum to its maximum, and the image
 is shrunk by an integer step until it fits the window.
 """
 
@@ -45,6 +45,9 @@ def to_display(image: ImageLike, max_width: int, max_height: int) -> np.ndarray:
     arr = image.data if isinstance(image, ImgData) else np.asarray(image)
     if arr.ndim not in (2, 3) or arr.size == 0:
         raise ValueError(f"expected a (H, W) or (H, W, C) image, got shape {arr.shape}")
+    if arr.ndim == 3 and arr.shape[2] == 2:
+        # Two channels are raw YUV 4:2:2: show the luma, not its mean with the chroma.
+        arr = arr[..., _luma_channel(image)]
     step = max(1, math.ceil(arr.shape[0] / max_height), math.ceil(arr.shape[1] / max_width))
     # Thin out first, then average the channels: only the small image is converted.
     small = arr[::step, ::step].astype(np.float64)
@@ -54,6 +57,17 @@ def to_display(image: ImageLike, max_width: int, max_height: int) -> np.ndarray:
     if hi <= lo:
         return np.zeros(small.shape, dtype=np.uint8)
     return np.ascontiguousarray((small - lo) * (255.0 / (hi - lo)), dtype=np.uint8)
+
+
+def _luma_channel(image: ImageLike) -> int:
+    """The channel of Y in a two-channel image: 1 for UYVY, else 0 (YUYV, or unknown)."""
+    if not isinstance(image, ImgData):
+        return 0
+    try:
+        fmt = image._resolve_format(None, np.asarray(image.data))
+    except ValueError:
+        return 0
+    return fmt.channel_map[0] if fmt is not None and fmt.layout.startswith("yuv422") else 0
 
 
 def display_available() -> bool:

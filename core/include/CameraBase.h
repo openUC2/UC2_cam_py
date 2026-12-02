@@ -64,20 +64,22 @@ static const int64_t YUV422_8       = 0x02100032;
 struct PixelLayout
 {
     bool        supported = false;              ///< false: cannot be stored as is
-    uint32_t    channels  = 0;                  ///< 1 (mono / raw Bayer) or 3 (RGB/BGR)
+    uint32_t    channels  = 0;                  ///< 1 (mono / raw Bayer), 2 (YUV 4:2:2) or 3 (RGB/BGR)
     PixelDepth  depth     = PixelDepth::UInt8;  ///< sample type of one channel
     const char* name      = "unknown";          ///< e.g. "Mono12", "BayerRG8"
 };
 
 /// @return the ring-buffer layout of PFNC pixel format @p pixelFormat.
 ///         Mono8/Bayer*8 -> 1 x uint8, Mono10/12/16 and Bayer*10/12/16
-///         (unpacked, 16-bit containers) -> 1 x uint16, RGB8/BGR8 -> 3 x uint8.
-///         Packed and YUV formats are reported as unsupported.
+///         (unpacked, 16-bit containers) -> 1 x uint16, RGB8/BGR8 -> 3 x uint8,
+///         YUV422_8 (YUYV) and YUV422_8_UYVY -> 2 x uint8, stored raw.
+///         Packed formats are reported as unsupported.
 PixelLayout pixelLayout(int64_t pixelFormat);
 
-/// @return supported formats a device may be switched to instead of the
-///         unsupported @p pixelFormat, best first (e.g. Mono12Packed ->
-///         {Mono12}, YUV422 -> {RGB8, BGR8}). Empty if there is none.
+/// @return storable formats a device may be switched to instead of
+///         @p pixelFormat, best first: for the unsupported packed formats
+///         (e.g. Mono12Packed -> {Mono12}), and for YUV422 -> {RGB8, BGR8},
+///         which HikCamera prefers to raw YUV. Empty if there is none.
 std::vector<int64_t> unpackedAlternatives(int64_t pixelFormat);
 
 // ---------------------------------------------------------------------------
@@ -270,6 +272,20 @@ protected:
     /// Producer entry point, called on the device's delivery thread for every
     /// frame. Performs the single copy into the ring.
     void deliverFrame(const void* data, uint64_t nbytes);
+
+    /// Count a frame the device delivered but marked as broken, so that it is
+    /// not stored (it shows in framesRejected()).
+    void countRejected();
+
+    /// The device can deliver no more frames (e.g. it was unplugged). Call it
+    /// from a thread doStopStream() waits for: the delivery thread it joins, or
+    /// one holding the device lock doStopStream() takes. It does not wait for
+    /// the camera mutex. Ends the session like stop() does,
+    /// without the device hooks: no frame enters the ring any more, the
+    /// recording file is closed and waiting readers wake at once (also in
+    /// other processes). isRunning() turns false, so a later stop() does
+    /// nothing; close() still releases the device. Logs @p reason as an error.
+    void reportDeviceLost(const std::string& reason);
 
     // --- Device hooks -----------------------------------------------------
     virtual bool doSetBinning(uint32_t factor) = 0;

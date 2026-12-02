@@ -115,13 +115,16 @@ HikCamera::~HikCamera()
 void HikCamera::ensureStorablePixelFormat()
 {
     const int64_t pf = pixelFormat();
-    if (pixelLayout(pf).supported)
+    const std::vector<int64_t> alternatives = unpackedAlternatives(pf);
+    // YUV422 can be stored raw, but RGB8/BGR8 stays the first choice, as
+    // before YUV became storable: the firmware converts, the images are colour.
+    if (pixelLayout(pf).supported && alternatives.empty())
     {
         return;
     }
     std::vector<unsigned int> supported;
     m_cam->tryGetEnum("PixelFormat", nullptr, &supported);
-    for (int64_t alt : unpackedAlternatives(pf))
+    for (int64_t alt : alternatives)
     {
         if (std::find(supported.begin(), supported.end(), static_cast<unsigned int>(alt)) != supported.end()
             && m_cam->setEnumNode("PixelFormat", static_cast<unsigned int>(alt)))
@@ -130,6 +133,12 @@ void HikCamera::ensureStorablePixelFormat()
                  + " cannot be stored, switched to " + pixelLayout(alt).name);
             return;
         }
+    }
+    if (pixelLayout(pf).supported)
+    {
+        INFO(std::string("HikCamera: pixel format ") + pixelLayout(pf).name
+             + " is stored raw (2 channels): the camera offers neither RGB8 nor BGR8");
+        return;
     }
     std::ostringstream os;
     os << "HikCamera: pixel format " << pixelLayout(pf).name << " (0x" << std::hex << pf

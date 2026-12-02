@@ -401,6 +401,12 @@ TEST_CASE("convertToRgba: invalid jobs are rejected and leave the target untouch
     j = ok; j.layout = static_cast<ColorLayout>(9);     cases.push_back({ "unknown layout", j });
     j = ok; j.layout = ColorLayout::BayerRG; j.channels = 3; cases.push_back({ "Bayer with 3 channels", j });
     j = ok; j.layout = ColorLayout::BayerRG; j.width = 1; j.outWidth = 1; cases.push_back({ "Bayer 1 wide", j });
+    // The checks come before any read, so the too small source is never touched.
+    j = ok; j.layout = ColorLayout::Yuv422Yuyv;         cases.push_back({ "YUV with 1 channel", j });
+    j = ok; j.layout = ColorLayout::Yuv422Uyvy; j.channels = 2; j.width = 3; j.outWidth = 3;
+                                                        cases.push_back({ "YUV with an odd width", j });
+    j = ok; j.layout = ColorLayout::Yuv422Yuyv; j.channels = 2; j.width = 2; j.depth = PixelDepth::UInt16;
+                                                        cases.push_back({ "YUV with uint16", j });
 
     for (const Case& c : cases)
     {
@@ -632,6 +638,123 @@ TEST_CASE("convertToRgba gives the same image with SIMD and scalar kernels", "[c
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// YUV 4:2:2 (V4L2 webcams): BT.601, limited range; the same row code for every
+// kernel set (yuv422Row() in ImageConvertKernels.h).
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// One pixel pair per entry: both pixels get u/v, the first y0, the second y1.
+struct YuvPair
+{
+    uint8_t y0, y1, u, v;
+};
+
+std::vector<uint8_t> packYuv(const std::vector<YuvPair>& pairs, bool uyvy)
+{
+    std::vector<uint8_t> s;
+    for (const YuvPair& p : pairs)
+    {
+        if (uyvy)
+        {
+            s.insert(s.end(), { p.u, p.y0, p.v, p.y1 });
+        }
+        else
+        {
+            s.insert(s.end(), { p.y0, p.u, p.y1, p.v });
+        }
+    }
+    return s;
+}
+
+bool near(int a, int b, int tolerance = 2)
+{
+    return a - b <= tolerance && b - a <= tolerance;
+}
+
+} // namespace
+
+TEST_CASE("convertToRgba: YUV 4:2:2 gives black, white and the primary colours (BT.601)", "[convert][yuv]")
+{
+    // The values BT.601 (limited range) gives for these colours, rounded.
+    struct Colour { uint8_t y, u, v; int r, g, b; const char* name; };
+    const std::vector<Colour> colours = {
+        { 16, 128, 128, 0, 0, 0, "black" },
+        { 235, 128, 128, 255, 255, 255, "white" },
+        { 126, 128, 128, 128, 128, 128, "grey" },
+        { 81, 90, 240, 255, 0, 0, "red" },
+        { 145, 54, 34, 0, 255, 0, "green" },
+        { 41, 240, 110, 0, 0, 255, "blue" },
+    };
+    std::vector<YuvPair> pairs;
+    for (const Colour& c : colours)
+    {
+        pairs.push_back({ c.y, c.y, c.u, c.v });
+    }
+    const uint32_t w = static_cast<uint32_t>(2 * pairs.size());
+    for (const bool uyvy : { false, true })
+    {
+        for (const bool scalar : { false, true })
+        {
+            const std::vector<uint8_t> src = packYuv(pairs, uyvy);
+            RgbaJob j = makeJob(src.data(), PixelDepth::UInt8, w, 1, 2, w, 1, scalar);
+            j.layout  = uyvy ? ColorLayout::Yuv422Uyvy : ColorLayout::Yuv422Yuyv;
+            const auto img = convert(j);
+            for (size_t i = 0; i < colours.size(); ++i)
+            {
+                for (size_t k = 0; k < 2; ++k)
+                {
+                    const Px p = px(img, 2 * i + k);
+                    INFO(colours[i].name << (uyvy ? " UYVY" : " YUYV") << " pixel " << k << ": " << p.r << " "
+                         << p.g << " " << p.b);
+                    CHECK(near(p.r, colours[i].r));
+                    CHECK(near(p.g, colours[i].g));
+                    CHECK(near(p.b, colours[i].b));
+                    CHECK(p.a == 255);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("convertToRgba: both pixels of a YUV pair share U and V, each keeps its Y", "[convert][yuv]")
+{
+    const std::vector<uint8_t> src = packYuv({ { 16, 235, 128, 128 } }, false);
+    RgbaJob j = makeJob(src.data(), PixelDepth::UInt8, 2, 1, 2, 2, 1, false);
+    j.layout  = ColorLayout::Yuv422Yuyv;
+    const auto img = convert(j);
+    CHECK(px(img, 0).r == 0);
+    CHECK(px(img, 0).g == 0);
+    CHECK(px(img, 1).r == 255);
+    CHECK(px(img, 1).b == 255);
+}
+
+TEST_CASE("convertToRgba: YUV gives the same image with SIMD and scalar kernels", "[convert][yuv][simd]")
+{
+    std::mt19937 rng(4711);
+    const uint32_t w = 64, h = 48;
+    const std::vector<uint8_t> src = randomSamples<uint8_t>(static_cast<size_t>(w) * h * 2, 255, rng);
+    const std::vector<std::pair<uint32_t, uint32_t>> sizes = { { w, h }, { w / 2, h / 2 }, { w / 4, h / 4 },
+                                                               { 37, 29 }, { 2 * w + 1, 3 * h } };
+    for (const ColorLayout layout : { ColorLayout::Yuv422Yuyv, ColorLayout::Yuv422Uyvy })
+    {
+        for (const auto& s : sizes)
+        {
+            for (const bool autoRange : { false, true })
+            {
+                RgbaJob j   = makeJob(src.data(), PixelDepth::UInt8, w, h, 2, s.first, s.second, false);
+                j.layout    = layout;
+                j.autoRange = autoRange;
+                INFO(s.first << " x " << s.second << ", layout " << static_cast<int>(layout) << ", auto " << autoRange);
+                const auto simdOut = convert(j);
+                j.forceScalar = true;
+                REQUIRE(simdOut == convert(j));
             }
         }
     }

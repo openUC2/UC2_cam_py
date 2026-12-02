@@ -11,10 +11,10 @@ Buffers dagegen ab ([RingBuff_REF.md §1](RingBuff_REF.md#1-designvertrag)). Ob 
 ARM-Hardware hält, kann nur ein Lauf dort zeigen.
 
 Jeder Punkt hat einen **Befehl**, das **erwartete** Ergebnis und was bei einer Abweichung **sonst**
-zu tun ist. Am Ende steht die [Ergebnistabelle](#12-ergebnis) zum Ausfüllen und Zurückmelden.
+zu tun ist. Am Ende steht die [Ergebnistabelle](#13-ergebnis) zum Ausfüllen und Zurückmelden.
 
 **Zeitbedarf:** etwa eine Stunde, das meiste davon Kompilieren. Die Hardware-Schritte in §9
-brauchen eine HikRobot-Kamera; ohne Kamera fallen sie weg.
+brauchen eine HikRobot-Kamera, die in §12 eine USB-Webcam; ohne Kamera fallen sie weg.
 
 ---
 
@@ -539,7 +539,51 @@ bestimmt die SSD das Tempo.
     [.claude/openPoints.md](../.claude/openPoints.md) die Punkte „Speichermessung: lange Läufe und
     Pi 5“ und „NEON-Pfad von `to_rgba` auf dem Pi 5 ausführen“.
 
-## 12. Ergebnis
+## 12. Mit USB-Webcam (V4L2)
+
+Eine USB-Webcam (Treiber `uvcvideo`) braucht weder SDK noch udev-Regel noch usbfs-Speicher wie
+in §9: Der Kernel treibt sie selbst. Nötig ist nur die Gruppe `video`; der Standardnutzer von
+Raspberry Pi OS ist darin (`id -nG`). Für 1080p60 YUYV (etwa 250 MB/s) die Kamera an einen
+**blauen USB-3-Anschluss** stecken.
+
+```bash
+uv run python -c "import uc2_cam_py; print(uc2_cam_py._hik.HAVE_V4L2); \
+  print([c for c in uc2_cam_py.list_cameras() if c.vendor == 'V4L2'])"
+uv run python Examples/v4l2_raw_frames.py --list
+uv run py_tests -m v4l2
+build/debug/core/tests/hikcam_core_tests "[v4l2]"   # die C++-Tests der Webcam (Baum aus §5)
+```
+
+- **Erwartet:**
+  - `HAVE_V4L2` ist `True`. Die Webcam steht mit `connection_type` `USB3` und einem Pfad
+    `/dev/v4l/by-id/...` in der Liste.
+  - Die CSI-Knoten des Pi (`rp1-cfe`, ISP, Codecs) stehen *nicht* darin: Sie sind keine
+    Webcams.
+  - `--list` zeigt Formate (meist YUYV und MJPG), Größen, Bildraten und Regler.
+  - Die Tests sind grün; Gain, Binning und ROI überspringen sich.
+- **Sonst:**
+  - `HAVE_V4L2` ist `False`: `linux/videodev2.h` fehlt (`sudo apt install linux-libc-dev`),
+    dann das Paket neu installieren.
+  - Leere Liste: `ls -l /dev/v4l/by-id/`, die Gruppe `video` prüfen.
+  - „not enough USB bandwidth“: Die Kamera hängt an USB 2 (schwarzer Anschluss) oder an einem
+    Hub; an einen blauen Anschluss stecken, oder eine kleinere Größe bzw. Bildrate wählen.
+- **Aufnahme:** Kurz mit `uv run python Examples/CharacterizePerformance.py` messen geht nur mit
+  einer HikRobot-Kamera. Für die Webcam reicht ein Blick in die Datei:
+
+  ```bash
+  uv run python -c "
+  import time, uc2_cam_py
+  cams = [c for c in uc2_cam_py.list_cameras() if c.vendor == 'V4L2']
+  with uc2_cam_py.create_camera(vendor='V4L2', device=cams[0].device, image_file_path='/tmp/v4l2rec',
+                                start_on_init=True) as cam:
+      time.sleep(3)
+      print(cam.recording_file)"
+  ```
+
+  Eine SD-Karte schafft 250 MB/s nicht; dann fehlen Bilder in der Datei (WARNING „lost“) oder die
+  Kamera verwirft welche (WARNING „the camera dropped“). Mit SSD oder `frame_rate=30` vergleichen.
+
+## 13. Ergebnis
 
 Systemdaten einsammeln:
 
@@ -571,3 +615,4 @@ Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
 | 9 | Vorschaufenster | | |
 | 10 | OME-TIFF-Export | | |
 | 11 | `CharacterizePerformance.py`: SD-Karte, SSD, langer Lauf, `to_rgba` | | |
+| 12 | Webcam: Liste, `--list`, `py_tests -m v4l2`, C++ `[v4l2]`, Aufnahme | | |

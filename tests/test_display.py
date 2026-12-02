@@ -11,6 +11,7 @@ tests need no display.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 
@@ -63,6 +64,19 @@ def test_to_display_shows_one_channel_like_a_2d_image() -> None:
     """ImgData.data is (H, W, 1) for mono cameras: the window must show it as before."""
     plane = (np.arange(1200 * 1920, dtype=np.uint32) % 65536).astype(np.uint16).reshape(1200, 1920)
     assert np.array_equal(to_display(plane[..., np.newaxis], 960, 600), to_display(plane, 960, 600))
+
+
+def test_to_display_shows_the_luma_of_raw_yuv() -> None:
+    """Raw YUV 4:2:2 is (H, W, 2): the window shows Y, not its mean with the chroma."""
+    y = np.tile((np.arange(64) * 3).astype(np.uint8), (8, 1))
+    yuyv = np.stack([y, np.full_like(y, 200)], axis=-1)
+    assert np.array_equal(to_display(yuyv, 100, 100), to_display(y, 100, 100))
+
+    class Handle:   # a frame of a camera session in UYVY: Y is channel 1
+        comment = json.dumps({"pixel_format": "YUV422_8_UYVY"})
+
+    uyvy = ImgData(np.ascontiguousarray(yuyv[..., ::-1]), 0, 0, 0, 0, 0, _handle=Handle())
+    assert np.array_equal(to_display(uyvy, 100, 100), to_display(y, 100, 100))
 
 
 def test_no_debug_window_by_default(open_camera) -> None:
@@ -126,4 +140,12 @@ def test_debug_window_shows_the_hikrobot_camera(open_camera) -> None:
     if not hik_camera_connected():
         pytest.skip("no HikRobot camera connected")
     cam = open_camera("HikRobot", debug_window=True)
+    assert _live_view(cam) >= 3
+
+
+@pytest.mark.display
+@pytest.mark.hardware
+@pytest.mark.v4l2
+def test_debug_window_shows_the_v4l2_webcam(open_camera) -> None:
+    cam = open_camera("V4L2", debug_window=True)   # UC2_V4L2_DEVICE, else the first webcam
     assert _live_view(cam) >= 3

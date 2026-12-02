@@ -2,11 +2,13 @@
 
 Most interface tests run through the ``camera`` fixture: the simulated camera
 in its own process (the default) and in this process (``separate_process=False``),
-and a HikRobot camera in its own process, only with a connected camera (marked
-``hardware``, skipped otherwise). Run:
+a HikRobot camera in its own process, and a V4L2 webcam in both, only with a
+connected camera (marked ``hardware``, the webcam also ``v4l2``; skipped
+otherwise). The webcam is ``UC2_V4L2_DEVICE``, else the first one found. Run:
 
     uv run pytest -m "not hardware"          # everything without a camera
     uv run pytest -m hardware                # the same checks on a real camera
+    uv run pytest -m v4l2                    # only the webcam
     UC2_DISPLAY_SECONDS=30 uv run pytest -m display    # live view, longer
 """
 
@@ -71,6 +73,21 @@ def hik_camera_connected() -> bool:
     return bool(uc2_cam_py.list_devices())
 
 
+def channels_of(camera: uc2_cam_py.Camera) -> int:
+    """Samples per pixel of the camera's images: 2 for raw YUV 4:2:2, 3 for RGB/BGR, else 1."""
+    fmt = camera.pixel_format
+    return 2 if fmt.startswith("YUV422") else 3 if fmt in ("RGB8", "BGR8") else 1
+
+
+def v4l2_test_device() -> str | None:
+    """The webcam the V4L2 tests use: ``UC2_V4L2_DEVICE``, else the first one found; None without."""
+    env = os.environ.get("UC2_V4L2_DEVICE")
+    if env:
+        return env
+    found = uc2_cam_py._hik.list_v4l2_devices()
+    return found[0].path if found else None
+
+
 def wait_for_frames(cam: uc2_cam_py.Camera, n: int, timeout: float = 5.0) -> None:
     """Block until the current session holds at least ``n`` frames."""
     end = time.monotonic() + timeout
@@ -122,6 +139,11 @@ def open_camera(rec_logger: RecordingLogger, recording_dir: Path):
     def factory(vendor: str = "Simulated", **kwargs) -> uc2_cam_py.Camera:
         if vendor == "HikRobot" and not hik_camera_connected():
             pytest.skip("no HikRobot camera connected")
+        if vendor == "V4L2" and "device" not in kwargs and "serial" not in kwargs and "index" not in kwargs:
+            device = v4l2_test_device()
+            if device is None:
+                pytest.skip("no V4L2 camera (USB webcam) connected")
+            kwargs["device"] = device
         cam = _open(vendor, rec_logger, recording_dir, **kwargs)
         opened.append(cam)
         return cam
@@ -141,9 +163,11 @@ def sim_camera(open_camera) -> uc2_cam_py.Camera:
         pytest.param(("Simulated", True), id="Simulated"),
         pytest.param(("Simulated", False), id="Simulated-in-process"),
         pytest.param(("HikRobot", True), id="HikRobot", marks=pytest.mark.hardware),
+        pytest.param(("V4L2", True), id="V4L2", marks=[pytest.mark.hardware, pytest.mark.v4l2]),
+        pytest.param(("V4L2", False), id="V4L2-in-process", marks=[pytest.mark.hardware, pytest.mark.v4l2]),
     ]
 )
 def camera(request, open_camera) -> Iterator[uc2_cam_py.Camera]:
-    """The interface tests' camera: simulated in its own process and in this one, a real HikRobot camera."""
+    """The interface tests' camera: simulated (own process and this one), HikRobot, a V4L2 webcam (both)."""
     vendor, separate = request.param
     yield open_camera(vendor, separate_process=separate)

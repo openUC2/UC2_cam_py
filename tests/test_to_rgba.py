@@ -193,6 +193,40 @@ def test_bayer_mosaic_is_demosaiced_to_colour(pattern) -> None:
     assert np.abs(half[..., :3].astype(int) - expected).max() <= 1
 
 
+def _yuv_reference(data: np.ndarray, uyvy: bool) -> np.ndarray:
+    """numpy model of YUV 4:2:2 -> RGB (BT.601, limited range); a pixel pair shares U and V."""
+    y = data[..., 1 if uyvy else 0].astype(np.float64)
+    c = data[..., 0 if uyvy else 1].astype(np.float64)        # U, V, U, V, ... along a row
+    u, v = np.repeat(c[:, 0::2], 2, axis=1), np.repeat(c[:, 1::2], 2, axis=1)
+    yy, cb, cr = (y - 16) * 1.164383, u - 128, v - 128
+    rgb = np.stack([yy + 1.596027 * cr, yy - 0.391762 * cb - 0.812968 * cr, yy + 2.017232 * cb], axis=-1)
+    out = np.full((*data.shape[:2], 4), 255, np.uint8)
+    out[..., :3] = np.floor(np.clip(rgb + 0.5, 0, 255))
+    return out
+
+
+@pytest.mark.parametrize("pixel_format", ["YUV422_8", "YUV422_8_UYVY"])
+def test_yuv422_is_converted_to_colour_and_channel_0_shows_the_luma(pixel_format) -> None:
+    data = np.random.default_rng(3).integers(16, 240, (6, 10, 2), dtype=np.uint8)
+    uyvy = pixel_format.endswith("UYVY")
+    _assert_close(_img(data).to_rgba(pixel_format=pixel_format), _yuv_reference(data, uyvy))
+    # The format of the camera session, and the luma alone (YUYV: channel 0, UYVY: channel 1).
+    from_session = _img(data, _FakeHandle(pixel_format))
+    _assert_close(from_session.to_rgba(), _yuv_reference(data, uyvy))
+    luma = from_session.to_rgba(channels=0)
+    y = data[..., 1 if uyvy else 0]
+    assert all((luma[..., c] == y).all() for c in range(3))
+
+
+def test_yuv422_takes_no_other_channels_an_even_width_and_two_channels() -> None:
+    with pytest.raises(ValueError, match="channels must be None"):
+        _img(np.zeros((2, 4, 2), np.uint8)).to_rgba(pixel_format="YUV422_8", channels=1)
+    with pytest.raises(ValueError, match="even width"):
+        _img(np.zeros((2, 5, 2), np.uint8)).to_rgba(pixel_format="YUV422_8")
+    with pytest.raises(ValueError, match="needs 2 channel"):
+        _img(np.zeros((2, 4, 1), np.uint8)).to_rgba(pixel_format="YUV422_8")
+
+
 def test_value_range_tuple_and_auto() -> None:
     data = np.arange(1000, 1101, dtype=np.uint16).reshape(1, 101)
     tup = _img(data).to_rgba(value_range=(1000, 1100))

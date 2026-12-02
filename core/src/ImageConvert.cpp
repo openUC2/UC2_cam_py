@@ -142,6 +142,11 @@ bool isBayer(ColorLayout l)
            || l == ColorLayout::BayerBG;
 }
 
+bool isYuv422(ColorLayout l)
+{
+    return l == ColorLayout::Yuv422Yuyv || l == ColorLayout::Yuv422Uyvy;
+}
+
 /// One conversion: plane bookkeeping, row caches and the row loop.
 class Converter
 {
@@ -169,6 +174,15 @@ public:
             for (size_t i = 0; i < kMosaicRows; ++i)
             {
                 m_mosaicTag[i] = -1;
+            }
+        }
+        else if (isYuv422(job.layout))
+        {
+            m_loader = Loader::Yuv422;
+            m_planes = 3;
+            for (int c = 0; c < 3; ++c)
+            {
+                m_out[c] = c;
             }
         }
         else
@@ -280,7 +294,7 @@ public:
     float hi() const { return m_hi; }
 
 private:
-    enum class Loader { One, Three, Strided, Bayer };
+    enum class Loader { One, Three, Strided, Bayer, Yuv422 };
 
     /// Planes of one source row, tagged with the row index.
     struct RowSet
@@ -441,6 +455,11 @@ private:
             m_k.demosaicRow(rows[0], rows[1], rows[2], w, redRow, colorOdd, planes[0], planes[1], planes[2]);
             break;
         }
+        case Loader::Yuv422:
+            // The same code for every kernel set (see yuv422Row()).
+            convert::yuv422Row(src8() + row, w, m_job.layout == ColorLayout::Yuv422Uyvy ? 1 : 0,
+                               planes[0], planes[1], planes[2]);
+            break;
         }
     }
 
@@ -543,6 +562,17 @@ bool convertToRgba(const RgbaJob& job, uint8_t* dst, std::string* error)
         if (job.width < 2 || job.height < 2)
         {
             return fail(error, "convertToRgba: a Bayer mosaic needs at least 2 x 2 pixels");
+        }
+    }
+    else if (isYuv422(job.layout))
+    {
+        if (job.channels != 2 || job.depth != PixelDepth::UInt8)
+        {
+            return fail(error, "convertToRgba: YUV 4:2:2 has exactly two uint8 channels");
+        }
+        if (job.width % 2 != 0)
+        {
+            return fail(error, "convertToRgba: YUV 4:2:2 needs an even width");
         }
     }
     else if (job.layout == ColorLayout::Channels)

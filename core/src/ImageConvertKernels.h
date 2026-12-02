@@ -170,6 +170,38 @@ static inline void bayerRange(const float* up, const float* mid, const float* do
     }
 }
 
+/// One pixel of YUV 4:2:2, BT.601 limited range (Y 16..235, U/V 16..240 around
+/// 128), to R, G, B in 0..255. Not clamped: the mapping to 8 bit clamps.
+static inline void yuvPixel(float y, float u, float v, float* r, float* g, float* b)
+{
+    const float yy = (y - 16.0f) * 1.164383f;
+    const float cb = u - 128.0f;
+    const float cr = v - 128.0f;
+    *r = yy + 1.596027f * cr;
+    *g = (yy - 0.391762f * cb) - 0.812968f * cr;
+    *b = yy + 2.017232f * cb;
+}
+
+/// Convert one YUV 4:2:2 row of @p n pixels (n even) to three float planes.
+/// @p uyvy: the byte order is U Y0 V Y1, else Y0 U Y1 V (YUYV).
+///
+/// No kernel set has its own version: ImageConvert.cpp calls this one for all
+/// of them, so the results are bit-identical by construction. A SIMD version
+/// comes only when a measurement asks for it.
+static inline void yuv422Row(const uint8_t* src, size_t n, int uyvy, float* r, float* g, float* b)
+{
+    const int y0 = uyvy ? 1 : 0;
+    const int uo = uyvy ? 0 : 1;
+    for (size_t x = 0; x + 1 < n; x += 2)
+    {
+        const uint8_t* s = src + 2 * x;
+        const float u = static_cast<float>(s[uo]);
+        const float v = static_cast<float>(s[uo + 2]);
+        yuvPixel(static_cast<float>(s[y0]), u, v, r + x, g + x, b + x);
+        yuvPixel(static_cast<float>(s[y0 + 2]), u, v, r + x + 1, g + x + 1, b + x + 1);
+    }
+}
+
 } // namespace convert
 } // namespace hik
 

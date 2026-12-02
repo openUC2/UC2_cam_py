@@ -11,7 +11,9 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include <unistd.h>
 
@@ -88,6 +90,8 @@ public:
     ~FakeCamera() override { close(); }
 
     void push(const void* data, uint64_t n) { deliverFrame(data, n); }
+    void lose(const std::string& why) { reportDeviceLost(why); }
+    void reject() { countRejected(); }
 
     bool canSetExposure() override { return false; }
     bool canSetGain() override { return false; }
@@ -532,4 +536,54 @@ TEST_CASE("start fails cleanly for an invalid slot count", "[camera]")
     cam.setBufferConfig(cfg);
     CHECK_FALSE(cam.start());
     CHECK_FALSE(cam.isRunning());
+}
+
+TEST_CASE("a lost device ends the session at once and wakes a waiting reader", "[camera][lost]")
+{
+    FakeCamera cam;
+    REQUIRE(cam.start());
+    const std::vector<uint8_t> frame(32, 7);   // 8 x 4 Mono8
+    cam.push(frame.data(), frame.size());
+    REQUIRE(cam.ring()->framesWritten() == 1);
+
+    // A reader waits for the next frame; the device's thread reports the loss meanwhile.
+    bool    got      = true;
+    int64_t waitedMs = -1;
+    std::thread reader([&] {
+        Stopwatch sw;
+        CameraBase::Image img;
+        got      = cam.waitForImage(img, 5000);
+        waitedMs = sw.ms();
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::thread device([&] { cam.lose("unplugged (test)"); });
+    device.join();
+    reader.join();
+    CHECK_FALSE(got);
+    CHECK(waitedMs < 1000);                       // woken, not timed out
+    CHECK_FALSE(cam.isRunning());
+    CHECK_FALSE(cam.ring()->isRecording());
+    cam.push(frame.data(), frame.size());         // nothing enters the ring any more
+    CHECK(cam.ring()->framesWritten() == 1);
+
+    cam.stop();                                   // a no-op now
+    cam.lose("again");                            // nothing to end: no session
+    REQUIRE(cam.start());                         // a new session works
+    CHECK(cam.isRunning());
+    cam.push(frame.data(), frame.size());
+    CHECK(cam.ring()->framesWritten() == 1);
+    cam.stop();
+}
+
+TEST_CASE("a frame the device marks as broken counts as rejected", "[camera]")
+{
+    FakeCamera cam;
+    REQUIRE(cam.start());
+    cam.reject();
+    cam.reject();
+    CHECK(cam.framesRejected() == 2);
+    cam.stop();
+    REQUIRE(cam.start());
+    CHECK(cam.framesRejected() == 0);             // per start, like the size mismatches
+    cam.stop();
 }

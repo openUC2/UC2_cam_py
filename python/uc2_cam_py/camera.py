@@ -34,7 +34,8 @@ Roi = tuple[int, int, int, int]
 MAX_WAIT_MS = 2**32 - 1
 
 #: Connection types accepted by :func:`create_camera` (canonical spelling).
-CONNECTION_TYPES: tuple[str, ...] = ("USB3", "GigE")
+#: "USB2" only occurs with V4L2 cameras (webcams); HikRobot cameras are USB3 or GigE.
+CONNECTION_TYPES: tuple[str, ...] = ("USB3", "GigE", "USB2")
 
 #: Binning factors of the interface specification.
 BINNING_FACTORS: tuple[int, ...] = (1, 2, 4)
@@ -57,9 +58,10 @@ def register_vendor(cls: type[Camera]) -> type[Camera]:
 
 
 def vendors() -> list[str]:
-    """Names of the available vendors (e.g. ``["HikRobot", "Simulated"]``).
+    """Names of the available vendors (e.g. ``["HikRobot", "Simulated", "V4L2"]``).
 
-    A vendor this build cannot drive is left out: without the MVS SDK, HikRobot.
+    A vendor this build cannot drive is left out: without the MVS SDK, HikRobot;
+    without ``linux/videodev2.h`` (not Linux), V4L2.
     """
     return [c.VENDOR for c in _VENDORS.values() if c._unavailable() is None]
 
@@ -68,19 +70,25 @@ def vendors() -> list[str]:
 class CameraInfo:
     """One camera found by :func:`list_cameras`.
 
-    Open it with ``create_camera(vendor=info.vendor, serial=info.serial)``.
+    Open it with ``create_camera(vendor=info.vendor, serial=info.serial)``, a
+    V4L2 camera better with ``create_camera(vendor="V4L2", device=info.device)``:
+    cheap webcams often share a serial number.
 
     Attributes:
         vendor (str): Vendor name as accepted by :func:`create_camera`.
         model (str): Camera model name.
-        serial (str): Serial number.
-        connection_type (str): ``"USB3"``, ``"GigE"``, or ``""`` for a simulated camera.
+        serial (str): Serial number (may be empty for a V4L2 camera).
+        connection_type (str): ``"USB3"``, ``"GigE"``, ``"USB2"`` (V4L2 only), or
+            ``""`` for a simulated camera.
+        device (str | None): V4L2 only: the stable path of the camera,
+            ``/dev/v4l/by-id/...`` (addition). None for the other vendors.
     """
 
     vendor: str
     model: str
     serial: str
     connection_type: str
+    device: str | None = None
 
 
 def list_cameras() -> list[CameraInfo]:
@@ -1006,9 +1014,9 @@ def create_camera(
     """Open a camera and return it as a :class:`Camera`.
 
     Args:
-        vendor: ``"HikRobot"`` or ``"Simulated"`` (case-insensitive);
-            None -> ``defaults.VENDOR``.
-        connection_type: ``"USB3"``, ``"GigE"`` or None (any).
+        vendor: ``"HikRobot"``, ``"Simulated"`` or ``"V4L2"`` (USB webcam;
+            case-insensitive); None -> ``defaults.VENDOR``.
+        connection_type: ``"USB3"``, ``"GigE"``, ``"USB2"`` (V4L2 only) or None (any).
         serial: Serial number of the camera to open. Not together with ``index``.
         index: Index among the cameras of ``connection_type``. Without serial and
             index the first available camera is opened.
@@ -1031,7 +1039,8 @@ def create_camera(
             (shared memory). False runs it in this process (e.g. for a debugger);
             None -> ``defaults.SEPARATE_PROCESS`` (True).
         **vendor_options: Vendor-specific extras (Simulated: ``pixel_format``,
-            ``sensor_width``, ``sensor_height``, ``frame_rate``).
+            ``sensor_width``, ``sensor_height``, ``frame_rate``; V4L2: ``device``,
+            ``pixel_format``, ``width``, ``height``, ``frame_rate``).
 
     Returns:
         Camera: The opened camera.

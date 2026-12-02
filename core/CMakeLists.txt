@@ -155,6 +155,39 @@ endif()
 set(HIK_MVS_MISSING_REASON "${_mvs_reason}" CACHE INTERNAL "Why the build has no MVS SDK (empty: it has one)")
 
 # ---------------------------------------------------------------------------
+# V4L2 cameras (USB webcams): Linux only, and no library - just the kernel's
+# own header (package linux-libc-dev / kernel-headers).
+#
+#   HIK_V4L2  AUTO  build them if linux/videodev2.h is there (default)
+#             ON    required: a missing header is an error
+#             OFF   build without
+#
+# HIK_HAVE_V4L2 (ON/OFF) is the result; the code sees it as HIK_HAVE_V4L2=1/0.
+# ---------------------------------------------------------------------------
+set(HIK_V4L2 "AUTO" CACHE STRING "V4L2 cameras (USB webcams): AUTO (if linux/videodev2.h is there), ON (required) or OFF")
+set_property(CACHE HIK_V4L2 PROPERTY STRINGS AUTO ON OFF)
+string(TOUPPER "${HIK_V4L2}" _hik_v4l2_mode)
+if(NOT _hik_v4l2_mode MATCHES "^(AUTO|ON|OFF)$")
+    message(FATAL_ERROR "HIK_V4L2 must be AUTO, ON or OFF, got '${HIK_V4L2}'")
+endif()
+set(HIK_HAVE_V4L2 OFF)
+if(NOT _hik_v4l2_mode STREQUAL "OFF")
+    include(CheckIncludeFileCXX)
+    check_include_file_cxx("linux/videodev2.h" HIK_HAS_VIDEODEV2_H)
+    if(HIK_HAS_VIDEODEV2_H)
+        set(HIK_HAVE_V4L2 ON)
+        message(STATUS "linux/videodev2.h found -> building with V4L2 cameras (USB webcams)")
+    elseif(_hik_v4l2_mode STREQUAL "ON")
+        message(FATAL_ERROR "HIK_V4L2=ON, but linux/videodev2.h is missing (install linux-libc-dev or kernel-headers)")
+    else()
+        message(STATUS "linux/videodev2.h not found -> building without V4L2 cameras")
+    endif()
+else()
+    message(STATUS "HIK_V4L2=OFF: building without V4L2 cameras")
+endif()
+set(HIK_HAVE_V4L2 ${HIK_HAVE_V4L2} CACHE INTERNAL "Built with V4L2 cameras (USB webcams)")
+
+# ---------------------------------------------------------------------------
 # Optional X11 support for the live preview window.
 # ---------------------------------------------------------------------------
 find_package(X11)
@@ -227,6 +260,11 @@ if(HIK_HAVE_MVS)
         src/CaptureApp.cpp
         src/HikCamera.cpp)
 endif()
+if(HIK_HAVE_V4L2)
+    list(APPEND _hik_core_sources
+        src/V4l2Device.cpp
+        src/V4l2Camera.cpp)
+endif()
 add_library(${HIK_CAM_CORE_TARGET_NAME} STATIC ${_hik_core_sources})
 
 set_target_properties(${HIK_CAM_CORE_TARGET_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -252,6 +290,11 @@ if(HIK_HAVE_MVS)
     target_link_options(${HIK_CAM_CORE_TARGET_NAME} INTERFACE "LINKER:--disable-new-dtags")
 else()
     target_compile_definitions(${HIK_CAM_CORE_TARGET_NAME} PUBLIC HIK_HAVE_MVS=0)
+endif()
+if(HIK_HAVE_V4L2)
+    target_compile_definitions(${HIK_CAM_CORE_TARGET_NAME} PUBLIC HIK_HAVE_V4L2=1)
+else()
+    target_compile_definitions(${HIK_CAM_CORE_TARGET_NAME} PUBLIC HIK_HAVE_V4L2=0)
 endif()
 
 # X11 is an implementation detail (guarded inside ImageWindow.cpp); the define

@@ -69,8 +69,10 @@ PixelLayout pixelLayout(int64_t pf)
     case pfnc::Mono12Packed:  return unsupported("Mono12Packed");
     case kMono10p:            return unsupported("Mono10p");
     case kMono12p:            return unsupported("Mono12p");
-    case pfnc::YUV422_8:      return unsupported("YUV422_8");
-    case pfnc::YUV422_8_UYVY: return unsupported("YUV422_8_UYVY");
+    // YUV 4:2:2 raw, as a camera delivers it: channel 0/1 = Y and U/V (YUYV) or
+    // U/V and Y (UYVY), alternating U and V from pixel to pixel.
+    case pfnc::YUV422_8:      return layout(2, PixelDepth::UInt8, "YUV422_8");
+    case pfnc::YUV422_8_UYVY: return layout(2, PixelDepth::UInt8, "YUV422_8_UYVY");
     default:
         if (pf >= pfnc::BayerGR10Packed && pf <= pfnc::BayerBG12Packed)
         {
@@ -296,7 +298,7 @@ bool CameraBase::startLocked()
     {
         std::ostringstream os;
         os << "CameraBase::start: pixel format " << lay.name << " (0x" << std::hex << pf
-           << ") cannot be stored; use Mono8/10/12/16, Bayer*8/10/12/16 or RGB8/BGR8";
+           << ") cannot be stored; use Mono8/10/12/16, Bayer*8/10/12/16, RGB8/BGR8 or YUV422_8";
         ERR(os.str());
         return false;
     }
@@ -327,6 +329,9 @@ bool CameraBase::startLocked()
 
     m_rejected.store(0);
     m_sizeWarned.store(false);
+    // Running before the stream starts: a device lost right away
+    // (reportDeviceLost() from its thread) can then only turn it off again.
+    m_running.store(true);
     m_active.store(ring.get());
     if (!doStartStream())
     {
@@ -336,12 +341,16 @@ bool CameraBase::startLocked()
             std::this_thread::yield();
         }
         ring->stopRecording();
+        m_running.store(false);
         ERR("CameraBase::start: the device did not start streaming");
         return false;
     }
 
     m_ring = ring;
-    m_running.store(true);
+    if (!m_running.load())
+    {
+        return false;   // lost during the start; reportDeviceLost() logged why
+    }
     INFO("Acquisition started: " + std::to_string(width) + "x" + std::to_string(height) + " "
          + lay.name + ", " + std::to_string(m_cfg.slotCount) + " slots"
          + (m_cfg.policy == FullPolicy::Wait
@@ -408,6 +417,34 @@ void CameraBase::deliverFrame(const void* data, uint64_t nbytes)
         }
     }
     m_inFlight.fetch_sub(1);
+}
+
+void CameraBase::countRejected()
+{
+    m_rejected.fetch_add(1);
+}
+
+void CameraBase::reportDeviceLost(const std::string& reason)
+{
+    // Without m_mtx: a stop() holds it while doStopStream() joins the very
+    // thread that calls this. Taking the active ring away first makes the two
+    // exclusive - whoever gets it ends the session, the other has nothing to do.
+    RingBuffer* rb = m_active.exchange(nullptr);
+    if (rb == nullptr)
+    {
+        return;   // stopping anyway: stop(), close() or a geometry restart
+    }
+    while (m_inFlight.load() != 0)
+    {
+        std::this_thread::yield();
+    }
+    ERR("CameraBase: " + m_vendor + " camera " + m_model + " (" + m_serial + ") lost: " + reason
+        + " - acquisition stopped after " + std::to_string(rb->framesWritten()) + " frames");
+    // m_ring keeps the ring alive: it is replaced only by a start(), which
+    // needs m_running == false first. stopRecording() wakes every waiting
+    // reader, in this and every other process; a later call is a no-op.
+    rb->stopRecording();
+    m_running.store(false);
 }
 
 template <typename F>

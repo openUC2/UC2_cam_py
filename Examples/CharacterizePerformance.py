@@ -22,7 +22,7 @@ B. Display conversion. Times ``ImgData.to_rgba`` (C++, SSE4.1 on x86-64, NEON on
 
    - on the last recorded image, in the camera's own format and size, at full size, half and
      quarter width, 640 px and with ``value_range="auto"``;
-   - on synthetic 1920 x 1200 images (Mono16, RGB8, BayerRG8) that are the same on every
+   - on synthetic 1920 x 1200 images (Mono16, RGB8, BayerRG8, YUV422_8) that are the same on every
      machine, at full size and half width.
 
    ``--no-rgba`` skips this part, e.g. for a long saving run.
@@ -274,6 +274,7 @@ def report_rgba(rec: Recording, reps: int) -> None:
         ("Mono16", rng.integers(0, 65536, size=(sh, sw, 1), dtype=np.uint16)),
         ("RGB8", rng.integers(0, 256, size=(sh, sw, 3), dtype=np.uint8)),
         ("BayerRG8", rng.integers(0, 256, size=(sh, sw, 1), dtype=np.uint8)),
+        ("YUV422_8", rng.integers(0, 256, size=(sh, sw, 2), dtype=np.uint8)),   # raw YUYV of a webcam
     ]
     for name, data in synthetic:
         for label, width in (("full size", None), ("1/2 width", sw // 2)):
@@ -285,6 +286,8 @@ def report_rgba(rec: Recording, reps: int) -> None:
     print(f"  {f'memory copy of {src.nbytes / 1e6:.1f} MB':<34}{'':>12}{copy:>10.3f}{'':>19}   (4)")
     print()
     print("SIMD: SSE4.1 on x86-64, NEON on aarch64. scalar: the reference kernels; both give")
+    print("YUV422_8: both columns convert the YUV rows with the same code; random YUV values often fall")
+    print("outside RGB, and the scalar kernels clamp those slowly (branches), real images much less.")
     print("bit-identical images. Without the argument checks of ImgData.to_rgba (about 0.01 ms).")
     print("Each result is dropped at once, so the next run reuses its memory.")
     print("(4) np.copyto of an RGBA image of the synthetic size: the memory bandwidth as reference.")

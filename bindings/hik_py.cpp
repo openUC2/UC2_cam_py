@@ -31,7 +31,12 @@
 #include "RemoteCamera.h"
 #include "SimCamera.h"
 #include "UC2Version.h"
+#include "V4l2Device.h"
 #include "hikLog.h"
+
+#if HIK_HAVE_V4L2
+#include "V4l2Camera.h"
+#endif
 
 #if HIK_HAVE_MVS
 #include "CaptureApp.h"
@@ -142,7 +147,10 @@ hik::ColorLayout colorLayoutByName(const std::string& name)
     if (name == "bayer_gr") { return hik::ColorLayout::BayerGR; }
     if (name == "bayer_gb") { return hik::ColorLayout::BayerGB; }
     if (name == "bayer_bg") { return hik::ColorLayout::BayerBG; }
-    throw std::invalid_argument("to_rgba: layout must be 'channels' or 'bayer_rg|gr|gb|bg'");
+    if (name == "yuv422_yuyv") { return hik::ColorLayout::Yuv422Yuyv; }
+    if (name == "yuv422_uyvy") { return hik::ColorLayout::Yuv422Uyvy; }
+    throw std::invalid_argument(
+        "to_rgba: layout must be 'channels', 'bayer_rg|gr|gb|bg' or 'yuv422_yuyv|uyvy'");
 }
 
 uint32_t dimension(py::ssize_t n, const char* what)
@@ -469,6 +477,8 @@ PYBIND11_MODULE(_hik, m)
     // HikRobot functions below then report that instead of failing to load.
     m.attr("HAVE_MVS") = static_cast<bool>(HIK_HAVE_MVS);
     m.attr("MVS_MISSING_REASON") = std::string(HIK_MVS_MISSING_REASON);   // "" with the SDK
+    // V4L2 cameras (USB webcams): built wherever linux/videodev2.h is there.
+    m.attr("HAVE_V4L2") = static_cast<bool>(HIK_HAVE_V4L2);
 
     // --- Devices -------------------------------------------------------------
     py::class_<hik::DeviceSummary>(m, "DeviceInfo",
@@ -698,7 +708,8 @@ PYBIND11_MODULE(_hik, m)
           py::arg("auto_range"), py::arg("kernels") = std::string("auto"),
           "numpy.ndarray: (out_height, out_width, 4) uint8 RGBA image of the C-contiguous\n"
           "(H, W, C) uint8/uint16 array `src` (hik::convertToRgba, without the GIL).\n"
-          "layout: 'channels' or 'bayer_rg|gr|gb|bg'; channel_map: source channel of R, G, B\n"
+          "layout: 'channels', 'bayer_rg|gr|gb|bg' or 'yuv422_yuyv|uyvy'; channel_map: source\n"
+          "channel of R, G, B\n"
           "(-1 = black); lo/hi: mapped to 0/255 unless auto_range; kernels='scalar' forces\n"
           "the scalar kernels (tests, timing). ValueError for an invalid job.");
     m.def("convert_kernels", [] { return std::string(hik::convertKernelName()); },
@@ -742,6 +753,66 @@ PYBIND11_MODULE(_hik, m)
              "tuple[float, float]: Expected spot centre (sensor pixels) of frame `sequence`.")
         .def("exposure_auto", &hik::SimCamera::exposureAuto)
         .def("gain_auto", &hik::SimCamera::gainAuto);
+
+    // --- V4L2 cameras (USB webcams) -------------------------------------------
+    py::class_<hik::v4l2::DeviceInfo>(m, "V4l2DeviceInfo",
+        "Description of one V4L2 camera that can be opened (read-only).")
+        .def_readonly("path", &hik::v4l2::DeviceInfo::path,
+                      "str: Stable name /dev/v4l/by-id/... if there is one, else the node.")
+        .def_readonly("node", &hik::v4l2::DeviceInfo::node, "str: /dev/videoN (changes on replugging).")
+        .def_readonly("model", &hik::v4l2::DeviceInfo::model, "str: USB product name, else the card name.")
+        .def_readonly("card", &hik::v4l2::DeviceInfo::card, "str: Name the driver reports.")
+        .def_readonly("driver", &hik::v4l2::DeviceInfo::driver, "str: Kernel driver, e.g. 'uvcvideo'.")
+        .def_readonly("bus_info", &hik::v4l2::DeviceInfo::busInfo, "str: Bus position, e.g. 'usb-0000:06:00.4-2'.")
+        .def_readonly("serial", &hik::v4l2::DeviceInfo::serial, "str: USB serial number (may be empty).")
+        .def_readonly("usb_id", &hik::v4l2::DeviceInfo::usbId, "str: USB vendor:product, e.g. '0bda:5858'.")
+        .def_readonly("connection_type", &hik::v4l2::DeviceInfo::connectionType,
+                      "str: 'USB3', 'USB2' or '' (not USB).")
+        .def("__repr__", [](const hik::v4l2::DeviceInfo& d) {
+            return "<V4l2DeviceInfo " + d.model + " SN=" + d.serial + " " + d.connectionType + " " + d.path + ">";
+        });
+
+    m.def("list_v4l2_devices",
+          []() {
+              std::vector<hik::v4l2::DeviceInfo> out;
+#if HIK_HAVE_V4L2
+              py::gil_scoped_release release;
+              out = hik::v4l2::listDevices(true);
+#endif
+              return out;
+          },
+          "Enumerate the V4L2 cameras on USB that deliver a format that can be stored raw.\n\n"
+          "Returns:\n"
+          "    list[V4l2DeviceInfo]: One entry per camera, in node order. Always empty in a\n"
+          "    build without V4L2.");
+
+#if HIK_HAVE_V4L2
+    py::class_<hik::V4l2Camera, hik::CameraBase, std::shared_ptr<hik::V4l2Camera>>(m, "V4l2Camera",
+        "V4L2 camera (USB webcam), images stored raw. Raises ValueError (options), IndexError\n"
+        "(index) or RuntimeError (no such camera / cannot open). Missing without V4L2.")
+        .def(py::init([](const std::string& device, const std::string& connection_type, const std::string& serial,
+                         int index, const std::string& pixel_format, uint32_t width, uint32_t height,
+                         double frame_rate) {
+                 hik::V4l2Camera::Options o;
+                 o.device         = device;
+                 o.connectionType = connection_type;
+                 o.serial         = serial;
+                 o.index          = index;
+                 o.pixelFormat    = pixel_format;
+                 o.width          = width;
+                 o.height         = height;
+                 o.frameRate      = frame_rate;
+                 py::gil_scoped_release release;
+                 return std::make_shared<hik::V4l2Camera>(o);
+             }),
+             py::arg("device") = std::string(), py::arg("connection_type") = std::string(),
+             py::arg("serial") = std::string(), py::arg("index") = -1, py::arg("pixel_format") = std::string(),
+             py::arg("width") = 0, py::arg("height") = 0, py::arg("frame_rate") = 0.0)
+        .def_property_readonly("device_path", &hik::V4l2Camera::devicePath,
+            "str: The path the camera was opened by.")
+        .def("frames_lost_at_device", &hik::V4l2Camera::framesLostAtDevice,
+            "int: Frames the device dropped since the last start (gaps in its sequence counter).");
+#endif
 
     py::class_<hik::RemoteCamera, std::shared_ptr<hik::RemoteCamera>> remote(m, "RemoteCamera",
         "Camera in its own process (uc2_cam_worker): the same calls as CameraBase, frames read\n"

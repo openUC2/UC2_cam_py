@@ -20,6 +20,10 @@ HAVE_MVS: bool
 #: or "the SDK in /opt/MVS does not fit this code: ..."; "" if it has one.
 MVS_MISSING_REASON: str
 
+#: True if the module was built with V4L2 cameras (USB webcams; Linux with
+#: linux/videodev2.h). Without it there is no `V4l2Camera` and `list_v4l2_devices()` is empty.
+HAVE_V4L2: bool
+
 # --- Devices -----------------------------------------------------------------
 
 class DeviceInfo:
@@ -43,6 +47,40 @@ class DeviceInfo:
 
 def list_devices(connection_type: str = "") -> list[DeviceInfo]:
     """Enumerate the connected HikRobot cameras ('USB3', 'GigE' or '' for both)."""
+
+class V4l2DeviceInfo:
+    """Description of one V4L2 camera that can be opened (read-only)."""
+
+    @property
+    def path(self) -> str:
+        """str: Stable name /dev/v4l/by-id/... if there is one, else the node."""
+    @property
+    def node(self) -> str:
+        """str: /dev/videoN (changes on replugging)."""
+    @property
+    def model(self) -> str:
+        """str: USB product name, else the card name."""
+    @property
+    def card(self) -> str:
+        """str: Name the driver reports."""
+    @property
+    def driver(self) -> str:
+        """str: Kernel driver, e.g. 'uvcvideo'."""
+    @property
+    def bus_info(self) -> str:
+        """str: Bus position, e.g. 'usb-0000:06:00.4-2'."""
+    @property
+    def serial(self) -> str:
+        """str: USB serial number (may be empty)."""
+    @property
+    def usb_id(self) -> str:
+        """str: USB vendor:product, e.g. '0bda:5858'."""
+    @property
+    def connection_type(self) -> str:
+        """str: 'USB3', 'USB2' or '' (not USB)."""
+
+def list_v4l2_devices() -> list[V4l2DeviceInfo]:
+    """Enumerate the V4L2 cameras on USB with a format that can be stored raw (empty without V4L2)."""
 
 def initialize() -> bool:
     """Initialise the MVS SDK (done automatically on import)."""
@@ -108,7 +146,8 @@ def to_rgba(
 ) -> np.ndarray:
     """(out_height, out_width, 4) uint8 RGBA image of the C-contiguous (H, W, C) uint8/uint16 `src`.
 
-    Runs without the GIL. layout: ``"channels"`` or ``"bayer_rg|gr|gb|bg"``; channel_map:
+    Runs without the GIL. layout: ``"channels"``, ``"bayer_rg|gr|gb|bg"`` or
+    ``"yuv422_yuyv|uyvy"`` (two uint8 channels, even width); channel_map:
     source channel shown as R, G, B (-1 = black); lo/hi are mapped to 0/255 unless
     auto_range; kernels="scalar" forces the scalar kernels (tests, timing). Use
     :meth:`uc2_cam_py.ImgData.to_rgba`. Raises TypeError (dtype) or ValueError.
@@ -225,6 +264,26 @@ class SimCamera(CameraBase):
     def spot_position(self, sequence: int) -> tuple[float, float]: ...
     def exposure_auto(self) -> bool: ...
     def gain_auto(self) -> bool: ...
+
+class V4l2Camera(CameraBase):
+    """V4L2 camera (USB webcam), images stored raw. Missing without V4L2 (``HAVE_V4L2`` False)."""
+
+    def __init__(
+        self,
+        device: str = "",
+        connection_type: str = "",
+        serial: str = "",
+        index: int = -1,
+        pixel_format: str = "",
+        width: int = 0,
+        height: int = 0,
+        frame_rate: float = 0.0,
+    ) -> None: ...
+    @property
+    def device_path(self) -> str:
+        """str: The path the camera was opened by."""
+    def frames_lost_at_device(self) -> int:
+        """Frames the device dropped since the last start (gaps in its sequence counter)."""
 
 class RemoteCamera(_CameraApi):
     """Camera in its own process (uc2_cam_worker); frames are read from shared memory.

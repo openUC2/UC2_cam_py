@@ -106,11 +106,12 @@ def test_missing_hikrobot_camera_raises_and_logs(rec_logger, tmp_path) -> None:
 
 
 def test_without_the_mvs_sdk_only_the_simulated_camera_is_available(monkeypatch, rec_logger, open_camera) -> None:
-    """A build without the MVS SDK (pretended here, so it runs in every build)."""
+    """A build without the MVS SDK (pretended here, so it runs in every build); V4L2 does not need it."""
     monkeypatch.setattr(uc2_cam_py._hik, "HAVE_MVS", False)
     monkeypatch.setattr(uc2_cam_py._hik, "MVS_MISSING_REASON", "/opt/MVS/include/MvCameraControl.h is missing")
-    assert uc2_cam_py.vendors() == ["Simulated"]
-    assert [c.vendor for c in uc2_cam_py.list_cameras()] == ["Simulated"]
+    without_sdk = ["Simulated", "V4L2"] if uc2_cam_py._hik.HAVE_V4L2 else ["Simulated"]
+    assert uc2_cam_py.vendors() == without_sdk
+    assert [c.vendor for c in uc2_cam_py.list_cameras() if c.vendor != "V4L2"] == ["Simulated"]
     assert defaults.VENDOR == "HikRobot"
     for vendor in ("HikRobot", None):   # asked for by name, and as the default vendor: no fallback
         rec_logger.clear()
@@ -150,7 +151,7 @@ def test_list_cameras_skips_a_vendor_whose_search_fails(monkeypatch, caplog) -> 
         raise RuntimeError("SDK not initialised")
 
     monkeypatch.setattr(uc2_cam_py.HikRobotCamera, "_discover", classmethod(fail))
-    assert [c.vendor for c in uc2_cam_py.list_cameras()] == ["Simulated"]
+    assert [c.vendor for c in uc2_cam_py.list_cameras() if c.vendor != "V4L2"] == ["Simulated"]   # webcams may follow
     assert "Searching HikRobot cameras failed: SDK not initialised" in caplog.text
 
 

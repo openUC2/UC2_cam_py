@@ -45,7 +45,7 @@ public:
     using Options = std::vector<std::pair<std::string, std::string>>;
 
     /// Start @p workerPath and open a camera in it.
-    /// @param vendor "HikRobot" or "Simulated".
+    /// @param vendor "HikRobot", "Simulated" or "V4L2".
     /// @throws std::invalid_argument, std::out_of_range, std::runtime_error as
     ///         the in-process constructors do (bad arguments, index out of
     ///         range, no such camera); std::runtime_error also if the camera

@@ -6,7 +6,9 @@
 
 Talks to the kernel's V4L2 interface directly (ioctl + mmap), so it needs neither
 v4l2-ctl nor OpenCV, only numpy and tifffile, and runs on a Raspberry Pi as well.
-It streams NUM_FRAMES images in an uncompressed format and writes each one
+Without ``--device`` it takes the first USB camera under ``/dev/v4l/by-id``: the
+number of ``/dev/videoN`` changes when a camera is plugged in again, that name does
+not. It streams NUM_FRAMES images in an uncompressed format and writes each one
 unchanged to OUTPUT_DIR (``frame_000.yuyv``, ...), plus ``frames.json`` with the
 format and the metadata of every frame. ``--tiff`` adds ``frames.tif`` to look at
 the images: the brightness (Y) for YUV formats, the image itself otherwise.
@@ -41,7 +43,7 @@ import tifffile
 # ------------------------------------------------------------------ settings
 # The defaults; each can be overridden on the command line (see --help).
 
-DEVICE = "/dev/video5"                             # also /dev/v4l/by-id/... (stable across replugging)
+DEVICE = None                                      # None: the first USB camera; or /dev/v4l/by-id/..., /dev/videoN
 SIZE = (1920, 1080)                                # width, height; must be a size the camera offers
 FOURCC = "YUYV"                                    # an uncompressed format, see RAW_FORMATS
 FRAME_RATE = None                                  # images/s; None: the highest the camera offers
@@ -235,6 +237,30 @@ def open_device(path: str) -> tuple[int, Capability]:
         raise Fail(f"{path} delivers no images (e.g. the metadata node of a UVC camera). "
                    f"Image nodes: {capture_nodes() or 'none found'}")
     return fd, cap
+
+
+def first_usb_camera() -> str:
+    """The image node of the first USB camera, by its stable /dev/v4l/by-id name.
+
+    The number of /dev/videoN changes when a camera is plugged in again; the by-id name does not.
+    """
+    by_id = Path("/dev/v4l/by-id")
+    for link in sorted(by_id.glob("usb-*-video-index0")) if by_id.is_dir() else []:
+        try:
+            fd = os.open(link, os.O_RDWR | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            cap = Capability()
+            ioctl(fd, QUERYCAP, cap)
+            caps = cap.device_caps if cap.capabilities & CAP_DEVICE_CAPS else cap.capabilities
+            if caps & CAP_VIDEO_CAPTURE and caps & CAP_STREAMING:
+                return str(link)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    raise Fail("no USB camera found (nothing under /dev/v4l/by-id delivers images); give one with --device")
 
 
 def usb_info(path: str) -> dict[str, str]:
@@ -505,7 +531,8 @@ def parse_args() -> argparse.Namespace:
             raise argparse.ArgumentTypeError(f"expected WIDTHxHEIGHT, got {text!r}") from None
 
     p = argparse.ArgumentParser(description="Save raw frames of a V4L2 camera exactly as it delivers them.")
-    p.add_argument("--device", default=DEVICE, help=f"V4L2 device (default {DEVICE})")
+    p.add_argument("--device", default=DEVICE,
+                   help="V4L2 device, e.g. /dev/v4l/by-id/...-video-index0 (default: the first USB camera)")
     p.add_argument("--size", type=size, default=SIZE, help=f"WIDTHxHEIGHT (default {SIZE[0]}x{SIZE[1]})")
     p.add_argument("--format", default=FOURCC, help=f"uncompressed FourCC (default {FOURCC})")
     p.add_argument("--frame-rate", type=float, default=FRAME_RATE, help="images/s (default: the highest offered)")
@@ -523,6 +550,9 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    if args.device is None:
+        args.device = first_usb_camera()
+        print(f"camera: {args.device} -> {os.path.realpath(args.device)}")
     fd, cap = open_device(args.device)
     try:
         fmts = formats(fd)

@@ -10,6 +10,9 @@
 #include "HikCamera.h"
 #include "MvsCamera.h"
 #endif
+#if HIK_HAVE_V4L2
+#include "V4l2Camera.h"
+#endif
 
 #include <signal.h>
 #include <sys/prctl.h>
@@ -109,26 +112,27 @@ std::string str(Message& m, const char* what)
     return field<std::string>([&m](std::string& v) { return m.getStr(v); }, what);
 }
 
-uint32_t parseUnsigned(const std::string& key, const std::string& value)
+uint32_t parseUnsigned(const char* who, const std::string& key, const std::string& value)
 {
     char* end = nullptr;
     errno = 0;
     const unsigned long v = std::strtoul(value.c_str(), &end, 10);
     if (value.empty() || *end != '\0' || errno != 0 || v > 0xFFFFFFFFul || value[0] == '-')
     {
-        throw std::invalid_argument("SimCamera: " + key + " must be an unsigned integer, got '" + value + "'");
+        throw std::invalid_argument(std::string(who) + ": " + key + " must be an unsigned integer, got '" + value
+                                    + "'");
     }
     return static_cast<uint32_t>(v);
 }
 
-double parseReal(const std::string& key, const std::string& value)
+double parseReal(const char* who, const std::string& key, const std::string& value)
 {
     char* end = nullptr;
     errno = 0;
     const double v = std::strtod(value.c_str(), &end);
     if (value.empty() || *end != '\0' || errno != 0)
     {
-        throw std::invalid_argument("SimCamera: " + key + " must be a number, got '" + value + "'");
+        throw std::invalid_argument(std::string(who) + ": " + key + " must be a number, got '" + value + "'");
     }
     return v;
 }
@@ -282,9 +286,9 @@ void Worker::open(Message& req)
                     throw std::invalid_argument("SimCamera: pixel_format must be 'Mono8' or 'Mono16'");
                 }
             }
-            else if (kv.first == "sensor_width")  { o.sensorWidth  = parseUnsigned(kv.first, kv.second); }
-            else if (kv.first == "sensor_height") { o.sensorHeight = parseUnsigned(kv.first, kv.second); }
-            else if (kv.first == "frame_rate")    { o.frameRate    = parseReal(kv.first, kv.second); }
+            else if (kv.first == "sensor_width")  { o.sensorWidth  = parseUnsigned("SimCamera", kv.first, kv.second); }
+            else if (kv.first == "sensor_height") { o.sensorHeight = parseUnsigned("SimCamera", kv.first, kv.second); }
+            else if (kv.first == "frame_rate")    { o.frameRate    = parseReal("SimCamera", kv.first, kv.second); }
             else
             {
                 throw std::invalid_argument("SimCamera: unexpected option '" + kv.first + "'");
@@ -293,6 +297,30 @@ void Worker::open(Message& req)
         auto s = std::make_shared<SimCamera>(o);
         m_sim = s.get();
         m_cam = s;
+    }
+    else if (vendor == "V4L2")
+    {
+#if HIK_HAVE_V4L2
+        V4l2Camera::Options o;
+        o.connectionType = connection;
+        o.serial         = serial;
+        o.index          = static_cast<int>(index);
+        for (const auto& kv : options)
+        {
+            if (kv.first == "device")            { o.device      = kv.second; }
+            else if (kv.first == "pixel_format") { o.pixelFormat = kv.second; }
+            else if (kv.first == "width")        { o.width       = parseUnsigned("V4l2Camera", kv.first, kv.second); }
+            else if (kv.first == "height")       { o.height      = parseUnsigned("V4l2Camera", kv.first, kv.second); }
+            else if (kv.first == "frame_rate")   { o.frameRate   = parseReal("V4l2Camera", kv.first, kv.second); }
+            else
+            {
+                throw std::invalid_argument("V4l2Camera: unexpected option '" + kv.first + "'");
+            }
+        }
+        m_cam = std::make_shared<V4l2Camera>(o);
+#else
+        throw std::runtime_error("V4L2 cameras are not available: uc2_cam_py was built without linux/videodev2.h");
+#endif
     }
     else
     {

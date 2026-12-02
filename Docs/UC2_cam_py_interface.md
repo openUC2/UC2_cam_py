@@ -1,6 +1,6 @@
 # UC2_cam_py — Camera Interface
 
-Specification of the Python camera interface of `uc2_cam_py` (version 2.4.0). It is the
+Specification of the Python camera interface of `uc2_cam_py` (version 2.5.0). It is the
 consolidated form of the original interface draft: names are consistently `snake_case`,
 contradictions and gaps of the draft are resolved (see [§10](#10-changes-against-the-draft)),
 and everything marked *addition* goes beyond the draft.
@@ -66,8 +66,8 @@ create_camera(vendor=None, connection_type=None, serial=None, index=None, buffer
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"` or `"Simulated"`, case-insensitive. |
-| `connection_type` | `str \| None` | `None` (any) | `"USB3"` or `"GigE"` (GigE Vision), case-insensitive. Restricts the device search. |
+| `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"`, `"Simulated"` or `"V4L2"` (USB webcam, *addition*, §8), case-insensitive. |
+| `connection_type` | `str \| None` | `None` (any) | `"USB3"` or `"GigE"` (GigE Vision), case-insensitive; `"USB2"` for V4L2 webcams. Restricts the device search. |
 | `serial` | `str \| None` | `None` | Serial number of the camera to open. |
 | `index` | `int ≥ 0 \| None` | `None` | Index among the cameras of `connection_type` (order of `list_devices()`). |
 | `buffer_size` | `int ≥ 2 \| None` | `None` → `defaults.BUFFER_SIZE` (16) | Number of images (slots) in the ring buffer. |
@@ -132,8 +132,8 @@ keep their current values. The camera is put into free-run mode (no trigger).
 | `pixel_count` | `(int > 0, int > 0)` | Full **unbinned** sensor resolution (x, y). Read from the firmware, otherwise taken from the vendor's model table; if neither knows it, initialisation fails with `RuntimeError`. |
 | `pixel_pitch_um` | `(float > 0, float > 0) \| None` | Centre-to-centre pixel distance (x, y) in µm. `None` if neither the firmware nor the model table provides it. |
 | `pixel_size_um` | `(float > 0, float > 0) \| None` | Photosensitive width per pixel (x, y) in µm. Falls back to `pixel_pitch_um` if unknown. |
-| `connection_type` | `str` | `"USB3"` or `"GigE"` of the opened camera. |
-| `vendor` | `str` | `"HikRobot"` or `"Simulated"`. |
+| `connection_type` | `str` | `"USB3"` or `"GigE"` of the opened camera; `"USB2"` for a V4L2 webcam on USB 2. |
+| `vendor` | `str` | `"HikRobot"`, `"Simulated"` or `"V4L2"`. |
 | `serial` | `str` | Serial number of the opened camera. |
 | `index` | `int ≥ 0` | Index of the opened camera among the cameras of its connection type. |
 | `buffer_size` | `int` | Number of slots in the image buffer. |
@@ -210,7 +210,7 @@ Both are public `@dataclass`es (`from uc2_cam_py import ImgData, ImgMetaData`).
 
 | Field | Type | Description |
 |---|---|---|
-| `data` | `numpy.ndarray` | Read-only zero-copy view onto the ring slot, always `(H, W, C)`: `(H, W, 1)` for mono/raw Bayer, `(H, W, 3)` for RGB/BGR; `uint8` or `uint16`. `data[..., 0]` is the 2D view of one channel (no copy). Until 1.0.1 a single channel came as `(H, W)`. |
+| `data` | `numpy.ndarray` | Read-only zero-copy view onto the ring slot, always `(H, W, C)`: `(H, W, 1)` for mono/raw Bayer, `(H, W, 2)` for raw YUV 4:2:2 of a V4L2 webcam (`YUV422_8`: Y and alternately U/V), `(H, W, 3)` for RGB/BGR; `uint8` or `uint16`. `data[..., 0]` is the 2D view of one channel (no copy). Until 1.0.1 a single channel came as `(H, W)`. |
 | `time_before_ns` | `int` | Monotonic ns when the image reached the host (camera callback). |
 | `time_after_ns` | `int` | Monotonic ns when the copy into the slot was complete. |
 | `time_ns` | `int` | Midpoint `(time_before_ns + time_after_ns) // 2`. |
@@ -509,18 +509,21 @@ processing of `data`.
 |---|---|
 | `scale_width` | Target width, `1 .. 8 * W`. The height keeps the aspect ratio (rounded, at least 1). `None` or `W`: no scaling. |
 | `value_range` | `(lo, hi)`: lo → 0, hi → 255, clamped outside. `"auto"`: minimum..maximum of the converted image (a flat image becomes black). `None`: the full range of the pixel format, e.g. 0..4095 for Mono12. |
-| `channels` | `k`: grey from channel k. `(r, g, b)`: source channel for R, G, B, `None` = black. `None`: by the format (BGR8 is swapped), otherwise grey from channel 0 for 1 or 2 channels (YUYV: the luma) and channels 0, 1, 2 for 3 or more. |
-| `pixel_format` | E.g. `"Mono12"`, `"BayerRG8"`, `"BGR8"`. `None`: the format of the session the image comes from (the `pixel_format` in the session comment). An `ImgData` built by hand has none; then dtype and channel count decide. An unknown name is logged once as a WARNING and ignored. |
+| `channels` | `k`: grey from channel k. `(r, g, b)`: source channel for R, G, B, `None` = black. `None`: by the format (BGR8 is swapped, YUV becomes colour), otherwise grey from channel 0 for 1 or 2 channels and channels 0, 1, 2 for 3 or more. For a YUV format only `0`: the luma Y as grey (channel 1 of UYVY). |
+| `pixel_format` | E.g. `"Mono12"`, `"BayerRG8"`, `"BGR8"`, `"YUV422_8"`. `None`: the format of the session the image comes from (the `pixel_format` in the session comment). An `ImgData` built by hand has none; then dtype and channel count decide. An unknown name is logged once as a WARNING and ignored. |
 
 - **Scaling is area averaging** (as OpenCV `INTER_AREA`): a target pixel is the mean of the source
   area it covers, partly covered pixels by their share. It works for every factor, averages the
   noise and does not alias. Enlarging repeats pixels; a target pixel on the border between two
   source pixels mixes them.
 - **Bayer formats** are demosaiced bilinearly (borders mirrored), then scaled.
+- **YUV 4:2:2** (`YUV422_8` = YUYV, `YUV422_8_UYVY`; V4L2 webcams) is converted to colour with
+  BT.601 in the limited range (Y 16..235), a pixel pair sharing U and V, then scaled. The YUV
+  rows are converted by the same code for every kernel set; 1920 x 1200 takes about 2.7 ms.
 - **Any channel count** is accepted (`C >= 1`); `channels` picks what is shown.
 - **Errors:** `TypeError` for data other than uint8/uint16 or wrong argument types, `ValueError`
-  for values out of range, a pixel format that does not fit the data, or a Bayer image smaller than
-  2 x 2.
+  for values out of range, a pixel format that does not fit the data, a Bayer image smaller than
+  2 x 2, or a YUV image of odd width.
 
 ```python
 img = cam.get_last_image()
@@ -552,7 +555,8 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   | Mono8, Bayer\*8 | `uint8 (H, W, 1)` |
   | Mono10/12/16, Bayer\*10/12/16 (unpacked) | `uint16 (H, W, 1)`, values not rescaled |
   | RGB8/BGR8 | `uint8 (H, W, 3)` |
-  | Packed formats (Mono12Packed, Bayer\*Packed), YUV | switched to the unpacked equivalent at initialisation (INFO); `RuntimeError` if the camera has none |
+  | Packed formats (Mono12Packed, Bayer\*Packed) | switched to the unpacked equivalent at initialisation (INFO); `RuntimeError` if the camera has none |
+  | YUV422 | switched to RGB8/BGR8 at initialisation (INFO); if the camera offers neither, stored raw as `uint8 (H, W, 2)` (since 2.5.0; before: `RuntimeError`) |
 
 - **Model table.** `uc2_cam_py.hikrobot.MODELS` holds pixel pitch, size and count per model,
   for what the firmware does not report. It is **empty** for now: add models only with values
@@ -577,16 +581,67 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   - `sensor_width`, `sensor_height` (1920 × 1200),
   - `frame_rate` (10).
 
+### V4L2 (`V4L2Camera`, USB webcams) - *addition*, 2.5.0
+- **What.** A USB webcam (kernel driver `uvcvideo`) or another V4L2 capture device, through the
+  kernel's own interface (`linux/videodev2.h`): no extra library, the same on x86-64 and a
+  Raspberry Pi. CSI cameras of a Pi (libcamera) are not covered.
+- **Availability.** Every Linux build with `linux/videodev2.h` (CMake `HIK_V4L2`, default
+  `AUTO`). Without it `vendors()` leaves V4L2 out and `create_camera(vendor="V4L2")` raises
+  `RuntimeError`.
+- **Selection.** `device` (vendor option), `serial` or `index`:
+  - `device` is a path, best the stable `/dev/v4l/by-id/...-video-index0` (`CameraInfo.device`).
+    `/dev/videoN` works too, but N changes when the camera is plugged in again.
+  - `serial` and `index` choose among the USB cameras `list_cameras()` lists, `connection_type`
+    (`"USB3"`, `"USB2"`) filters them. A serial number several cameras share (cheap webcams often
+    do) raises `ValueError`: use `device`.
+  - Without any, the first USB camera is opened - on a laptop usually its built-in webcam.
+- **Images: raw, as the camera delivers them.** Nothing is converted on the way into the buffer:
+
+  | V4L2 format | `pixel_format` | Stored as |
+  |---|---|---|
+  | YUYV, UYVY | `YUV422_8`, `YUV422_8_UYVY` | `uint8 (H, W, 2)` |
+  | GREY / Y10, Y12, Y16 | `Mono8` / `Mono10`, `Mono12`, `Mono16` | `uint8` / `uint16 (H, W, 1)` |
+  | RGB3, BGR3 | `RGB8`, `BGR8` | `uint8 (H, W, 3)` |
+  | Bayer 8/10/12/16 bit (unpacked) | `Bayer*8` … `Bayer*16` | `uint8` / `uint16 (H, W, 1)` |
+  | MJPG, H264 and other compressed or packed formats | - | not offered (`ValueError`) |
+
+  `to_rgba()` shows YUV in colour (§7.11), the debug window its luma.
+- **Vendor options** (all chosen when opening; to change them, open the camera again):
+  - `device` (above),
+  - `pixel_format`: FourCC, e.g. `"YUYV"`, `"GREY"`; default: the first raw format offered,
+  - `width`, `height`: a size the camera offers, both or none; default: the largest,
+  - `frame_rate`: the initial rate in 1/s; the nearest offered is taken. Default: the fastest.
+- **Settings:**
+  - exposure: `V4L2_CID_EXPOSURE_ABSOLUTE` (100 µs units), converted to ms; `None` switches to
+    the camera's automatic (aperture priority, else auto), a value to manual;
+  - frame rate: only the rates the camera offers for the size (e.g. 30 and 60); a request takes
+    the nearest. Settable only with two or more. A UVC camera accepts a new rate only while not
+    streaming, so a running acquisition restarts the device stream (same session, a short gap);
+  - **not available:** gain in dB (a webcam's gain has no unit), binning, ROI, trigger.
+- **Times.** `time_before_ns` is the moment the frame reached the host, as for every camera; the
+  driver's own start-of-exposure timestamp is not recorded (§11).
+- **Frames the camera drops.** The first frame after a start is often marked broken by the driver
+  and is not stored (`frames_rejected`). If the host does not take the frames in time (e.g. under
+  `full_policy="wait"` with a held image), the camera's driver drops frames; that shows as a gap
+  in its frame counter and is logged as a WARNING (the first at once, then at most every 5 s, the
+  rest at `stop()`).
+- **Unplugged.** A camera that is unplugged ends the acquisition: an ERROR is logged, waits and
+  the image callback end at once (`wait_for_image()` returns `None`), and `is_recording` turns
+  False - with a camera process at its next answer, i.e. after the next call to the camera.
+- **Raspberry Pi.** A USB webcam works as on a PC (group `video`). 1080p60 YUYV is about
+  250 MB/s: that needs a USB 3 port; on USB 2 the start fails with a hint on the bandwidth. A
+  recording at that rate needs an NVMe or USB SSD, not an SD card.
+
 ## 9. Helpers
 
 | Name | Description |
 |---|---|
 | `uc2_cam_py.list_devices(connection_type=None)` | Connected HikRobot cameras (`DeviceInfo`: transport, model_name, serial, user_name, ip). |
-| `uc2_cam_py.list_cameras()` | Every camera that can be opened, over all vendors: `list[CameraInfo]` (`vendor`, `model`, `serial`, `connection_type` — `""` for the simulated camera), in the order of `vendors()`. A vendor whose search fails is skipped with a WARNING. Open one with `create_camera(vendor=info.vendor, serial=info.serial)`. |
+| `uc2_cam_py.list_cameras()` | Every camera that can be opened, over all vendors: `list[CameraInfo]` (`vendor`, `model`, `serial`, `connection_type` — `""` for the simulated camera — and `device`, the stable path of a V4L2 webcam, else `None`), in the order of `vendors()`. A vendor whose search fails is skipped with a WARNING. Open one with `create_camera(vendor=info.vendor, serial=info.serial)`, a V4L2 webcam with `create_camera(vendor="V4L2", device=info.device)`. |
 | `python -m uc2_cam_py` | Interactive: lists the cameras (index, name, vendor, connection, serial), opens the one whose index is typed with `debug_window=True` and `store_image_data=False`, and runs until Enter, Ctrl+C or the window is closed. |
 | `uc2_cam_py.run_connection_test(index=-1, frames=0, snapshot="")` | Quick diagnostic of a HikRobot camera (grab, snapshot; no window — without `snapshot` the first image goes to `snapshot.png`). |
 | `uc2_cam_py.defaults` | Default values (vendor, buffer size, warning threshold, recording path); to be overridden by `config.yaml` later. |
-| `uc2_cam_py.vendors()` | Available vendor names. A vendor this build cannot drive is left out: without the MVS SDK, `"HikRobot"`. |
+| `uc2_cam_py.vendors()` | Available vendor names. A vendor this build cannot drive is left out: without the MVS SDK, `"HikRobot"`; without `linux/videodev2.h`, `"V4L2"`. |
 
 `uc2_cam_py._hik` is the compiled low-level module and is not part of this interface.
 
@@ -612,7 +667,8 @@ for path in exporter.list_raw_files():                 # the default recording f
 **What the OME-TIFF holds:**
 
 - **Images.** One page per frame, in the order of the recording; one image (`Image:0`) with
-  `SizeT` = number of frames, `SizeC` = channels (RGB/BGR as 3 interleaved samples), the pixel
+  `SizeT` = number of frames, `SizeC` = channels (RGB/BGR as 3 interleaved samples; any other
+  count, e.g. 2 for raw YUV, as grey pages with interleaved extra samples), the pixel
   type of the recording (`uint8`, `uint16`, `double`). `PhysicalSizeX/Y` (µm) = pixel pitch ×
   binning, if the session comment has both.
 - **Session header** - the header of the whole file:
@@ -691,14 +747,19 @@ camera first).
 
 - **Trigger.** Only a placeholder; the camera always runs in free-run mode.
 - **Exposure timestamp.** The camera's device timestamp (start of exposure) is not recorded
-  yet; `time_before_ns` is the arrival at the host.
+  yet; `time_before_ns` is the arrival at the host. A V4L2 driver has such a timestamp too; it
+  would need a field in the frame header.
 - **Logging with several cameras in this process.** With `separate_process=False`, C++ messages
   have no camera reference; with several cameras they go to the most recently created camera's
   logger. (In camera processes each camera's messages reach its own logger.)
 - **CPU affinity.** The camera processes are not bound to cores yet; the kernel distributes them.
-- **A camera that stops delivering.** A device that delivers no more images without `stop()`
-  (e.g. a pulled cable) is not detected: `wait_for_image()` runs into its timeout, the image
+- **A camera that stops delivering.** A HikRobot device that delivers no more images without
+  `stop()` (e.g. a pulled cable) is not detected (an unplugged V4L2 webcam is, §8): `wait_for_image()` runs into its timeout, the image
   callback is simply not called. Only a lost camera *process* ends a wait at once (§7.9).
+- **V4L2.** Compressed formats (MJPG, H264) are not offered: the buffer's slots have a fixed
+  size. No ROI, binning, trigger or gain in dB. A camera regulating its exposure delivers black or
+  white images for about a second after the start. The YUV conversion of `to_rgba` has no SIMD
+  kernels yet.
 - **Pixel pitch.** The HikRobot model table is empty, so `pixel_pitch_um` is `None` until
   entries are added.
 - **Untested on hardware.** No HikRobot camera was available during development. Verify these
