@@ -61,6 +61,14 @@ public:
     bool setGainDb(double db) override;
     bool setGainAuto() override;
 
+    /// Sensor temperature from the SFNC node DeviceTemperature (degrees Celsius).
+    /// With a DeviceTemperatureSelector the constructor selects "Sensor" once;
+    /// a camera without that entry reports what it selects by default.
+    /// Cooling is not supported: the node names of HikRobot's cooled models are
+    /// not documented in the SDK, so canSetTemperature() and the setpoint calls
+    /// keep the CameraBase defaults (see .claude/openPoints.md, "HikRobot-TEC").
+    bool getTemperatureC(double& celsius) override;
+
 protected:
     bool doSetBinning(uint32_t factor) override;
     bool doSetRoi(const SensorRoi& roi) override;

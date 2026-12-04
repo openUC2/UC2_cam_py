@@ -1,6 +1,7 @@
 #ifndef UC2HIK_SIMCAMERA_H
 #define UC2HIK_SIMCAMERA_H
 
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -24,6 +25,13 @@ namespace hik {
 /// ROI are settable, the trigger is not. Exposure and gain are bookkeeping
 /// only - they do not change the image, so the spot position stays exactly
 /// predictable (spotPositionFor()).
+///
+/// Simulated cooling (TEC): the sensor starts at kAmbientC and approaches its
+/// target - the setpoint, or kAmbientC with cooling off - exponentially with
+/// the time constant kCoolingTauS. The temperature is computed from the time
+/// whenever it is read; no thread runs for it. The setpoint counts as reached
+/// within kReachedTolC. The time constant is short on purpose, so that tests
+/// do not wait long.
 class SimCamera : public CameraBase
 {
 public:
@@ -38,6 +46,12 @@ public:
     };
 
     static const char* const kModel;   ///< "UC2-SIM"
+
+    static constexpr double kAmbientC      = 25.0;   ///< sensor temperature without cooling
+    static constexpr double kMinSetpointC  = -20.0;  ///< setpoint range of the simulated TEC
+    static constexpr double kMaxSetpointC  = 30.0;
+    static constexpr double kCoolingTauS   = 0.3;    ///< time constant of the approach, in s
+    static constexpr double kReachedTolC   = 0.5;    ///< |T - setpoint| that counts as reached
 
     /// PFNC code of the pixel format called @p name ("Mono8" or "Mono16").
     /// @return false for any other name.
@@ -78,6 +92,14 @@ public:
     bool setGainDb(double db) override;
     bool setGainAuto() override;
 
+    bool canSetTemperature() override { return true; }
+    ValueRange temperatureSetpointRangeC() override;
+    bool getTemperatureC(double& celsius) override;
+    bool getTemperatureSetpointC(double& celsius) override;
+    bool setTemperatureSetpointC(double celsius) override;
+    bool disableCooling() override;
+    bool getTemperatureReached(bool& reached) override;
+
     /// @return true while exposure / gain are in (simulated) auto mode.
     bool exposureAuto() const;
     bool gainAuto() const;
@@ -100,6 +122,10 @@ private:
 
     void run();
     double periodSeconds() const;
+    /// Sensor temperature now; m_stateMtx must be held.
+    double temperatureNowLocked(std::chrono::steady_clock::time_point now) const;
+    /// Start a new approach towards the current target from the temperature now.
+    void retargetLocked(bool coolingOn, double setpointC);
 
     Options                 m_opt;
     mutable std::mutex      m_stateMtx;   ///< guards the settings below
@@ -111,6 +137,10 @@ private:
     bool                    m_gainAuto    = false;
     uint32_t                m_binning     = 1;
     SensorRoi               m_roi;        ///< unbinned sensor pixels
+    bool                    m_coolingOn   = false;
+    double                  m_setpointC   = kAmbientC;
+    double                  m_tempStartC  = kAmbientC;   ///< temperature at m_tempStart
+    std::chrono::steady_clock::time_point m_tempStart = std::chrono::steady_clock::now();
 
     // Delivery thread.
     std::thread             m_thread;

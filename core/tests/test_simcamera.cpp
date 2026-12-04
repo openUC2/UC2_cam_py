@@ -9,7 +9,9 @@
 #include "test_image_helpers.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -586,4 +588,94 @@ TEST_CASE("a frame the device marks as broken counts as rejected", "[camera]")
     REQUIRE(cam.start());
     CHECK(cam.framesRejected() == 0);             // per start, like the size mismatches
     cam.stop();
+}
+
+// ---------------------------------------------------------------------------
+// Temperature
+// ---------------------------------------------------------------------------
+
+TEST_CASE("the simulated TEC starts at ambient and clamps its setpoint", "[camera][sim][temperature]")
+{
+    auto cam = makeSim();
+    double t = 0.0;
+    bool reached = true;
+    CHECK(cam->canSetTemperature());
+    REQUIRE(cam->getTemperatureC(t));
+    CHECK(t == Catch::Approx(SimCamera::kAmbientC));
+    CHECK_FALSE(cam->getTemperatureSetpointC(t));       // cooling is off at first
+    CHECK_FALSE(cam->getTemperatureReached(reached));   // so there is nothing to reach
+
+    const hik::ValueRange r = cam->temperatureSetpointRangeC();
+    REQUIRE(r.valid);
+    CHECK(r.min == Catch::Approx(SimCamera::kMinSetpointC));
+    CHECK(r.max == Catch::Approx(SimCamera::kMaxSetpointC));
+    CHECK(r.min < 0.0);
+
+    REQUIRE(cam->setTemperatureSetpointC(-100.0));
+    REQUIRE(cam->getTemperatureSetpointC(t));
+    CHECK(t == Catch::Approx(SimCamera::kMinSetpointC));
+    REQUIRE(cam->setTemperatureSetpointC(100.0));
+    REQUIRE(cam->getTemperatureSetpointC(t));
+    CHECK(t == Catch::Approx(SimCamera::kMaxSetpointC));
+
+    CHECK_FALSE(cam->setTemperatureSetpointC(std::numeric_limits<double>::quiet_NaN()));
+    REQUIRE(cam->getTemperatureSetpointC(t));
+    CHECK(t == Catch::Approx(SimCamera::kMaxSetpointC));   // unchanged
+}
+
+TEST_CASE("the simulated TEC approaches its setpoint and reports when it is reached", "[camera][sim][temperature]")
+{
+    auto cam = makeSim();
+    REQUIRE(cam->setTemperatureSetpointC(-10.0));
+    bool reached = true;
+    REQUIRE(cam->getTemperatureReached(reached));
+    CHECK_FALSE(reached);   // it has only just started
+
+    double t = 0.0;
+    double previous = SimCamera::kAmbientC;
+    bool   falling  = true;
+    Stopwatch sw;
+    while (sw.ms() < 3000)
+    {
+        REQUIRE(cam->getTemperatureC(t));
+        falling = falling && t <= previous;
+        previous = t;
+        REQUIRE(cam->getTemperatureReached(reached));
+        if (reached)
+        {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(falling);
+    REQUIRE(reached);
+    REQUIRE(cam->getTemperatureC(t));
+    CHECK(std::fabs(t - (-10.0)) <= SimCamera::kReachedTolC);
+
+    // Off: no setpoint, nothing to reach, and the sensor warms up again.
+    REQUIRE(cam->disableCooling());
+    CHECK_FALSE(cam->getTemperatureSetpointC(t));
+    CHECK_FALSE(cam->getTemperatureReached(reached));
+    double cold = 0.0;
+    REQUIRE(cam->getTemperatureC(cold));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    REQUIRE(cam->getTemperatureC(t));
+    CHECK(t > cold);
+    CHECK(t < SimCamera::kAmbientC);
+}
+
+TEST_CASE("a device without temperature support keeps the CameraBase defaults", "[camera][temperature]")
+{
+    FakeCamera cam;
+    double t = 1.0;
+    bool reached = true;
+    CHECK_FALSE(cam.canSetTemperature());
+    CHECK_FALSE(cam.temperatureSetpointRangeC().valid);
+    CHECK_FALSE(cam.getTemperatureC(t));
+    CHECK_FALSE(cam.getTemperatureSetpointC(t));
+    CHECK_FALSE(cam.setTemperatureSetpointC(-5.0));
+    CHECK_FALSE(cam.disableCooling());
+    CHECK_FALSE(cam.getTemperatureReached(reached));
+    CHECK(t == 1.0);    // the out parameters are left alone
+    CHECK(reached);
 }

@@ -1,6 +1,6 @@
 # UC2_cam_py — Camera Interface
 
-Specification of the Python camera interface of `uc2_cam_py` (version 2.5.0). It is the
+Specification of the Python camera interface of `uc2_cam_py` (version 2.6.0). It is the
 consolidated form of the original interface draft: names are consistently `snake_case`,
 contradictions and gaps of the draft are resolved (see [§10](#10-changes-against-the-draft)),
 and everything marked *addition* goes beyond the draft.
@@ -53,7 +53,7 @@ with uc2_cam_py.create_camera(vendor="HikRobot", connection_type="USB3",
   ends only its own process. Settings travel over a socket; images do not - the ring buffer
   lives in shared memory and is read zero-copy as before (§7.9).
 - **Units at the interface:** exposure in **ms**, frame rate in **1/s**, gain in **dB**,
-  pixel pitch/size in **µm**, ROI and pixel count in **unbinned sensor pixels**, timestamps in
+  temperature in **°C**, pixel pitch/size in **µm**, ROI and pixel count in **unbinned sensor pixels**, timestamps in
   **ns** (monotonic clock). Vendors convert from their firmware units.
 
 ## 2. Initialisation: `create_camera`
@@ -125,10 +125,12 @@ keep their current values. The camera is put into free-run mode (no trigger).
 | `can_set_trigger` | `bool` | The camera has a configurable trigger (not used yet, see `trigger`). |
 | `can_set_exposure` | `bool` | Exposure time can be set in the firmware. |
 | `can_set_roi` | `bool` | *Addition.* A region of interest can be set. |
+| `can_set_temperature` | `bool` | *Addition*, 2.6.0. A temperature setpoint can be set: the camera has cooling (e.g. a TEC). |
 | `range_exposure_time_ms` | `(float ≥ 0, float > 0) \| None` | (min, max) exposure time in ms. `None` if not settable or no range is given. |
 | `range_frame_rate_per_sec` | `(float ≥ 0, float > 0) \| None` | (min, max) frame rate in 1/s. `None` if not settable. |
 | `range_gain_db` | `(float ≥ 0, float > 0) \| None` | (min, max) gain in dB. `None` if not settable. |
 | `range_binning` | `list[int]` | Allowed symmetric binning factors, a subset of `[1, 2, 4]`. `[1]` if binning is not possible. |
+| `range_temperature_setpoint_c` | `(float, float) \| None` | *Addition*, 2.6.0. (min, max) temperature setpoint in °C; unlike the other ranges, **min may be negative**. `None` if not settable. |
 | `pixel_count` | `(int > 0, int > 0)` | Full **unbinned** sensor resolution (x, y). Read from the firmware, otherwise taken from the vendor's model table; if neither knows it, initialisation fails with `RuntimeError`. |
 | `pixel_pitch_um` | `(float > 0, float > 0) \| None` | Centre-to-centre pixel distance (x, y) in µm. `None` if neither the firmware nor the model table provides it. |
 | `pixel_size_um` | `(float > 0, float > 0) \| None` | Photosensitive width per pixel (x, y) in µm. Falls back to `pixel_pitch_um` if unknown. |
@@ -143,6 +145,8 @@ keep their current values. The camera is put into free-run mode (no trigger).
 | `image_size` | `(int, int)` | *Addition.* Current image (width, height) after ROI and binning. |
 | `recording_file` | `str \| None` | *Addition.* Path of the current or last `.uc2rb` file. |
 | `process_id` | `int \| None` | *Addition.* Process id of the camera process; `None` with `separate_process=False`. |
+| `temperature_c` | `float \| None` | *Addition*, 2.6.0. Measured sensor temperature in °C, also on a camera without cooling. `None` if the camera does not report it. |
+| `is_temperature_reached` | `bool \| None` | *Addition*, 2.6.0. The sensor has reached `temperature_setpoint_c`. `None` if there is no setpoint to reach: no cooling, cooling off, or the camera cannot tell. |
 
 Capabilities and ranges are evaluated **live**. Exposure, gain and frame rate count as settable
 even while the firmware's auto mode is active, because writing a value switches auto off.
@@ -157,6 +161,7 @@ even while the firmware's auto mode is active, because writing a value switches 
 | `binning` | `1 \| 2 \| 4` | camera's value (usually 1) | Symmetric hardware binning. `None` means 1. | WARNING |
 | `trigger` | `None` | `None` | Placeholder; the camera always runs in free-run mode. Writing anything else changes nothing. | ERROR |
 | `roi` | `(x, y, width, height) \| None` | `None` | Region of interest in **unbinned sensor pixels**, x, y ≥ 0, width, height > 0. `None` is the complete sensor. | WARNING |
+| `temperature_setpoint_c` | finite `float \| None` | camera's value | *Addition*, 2.6.0. Setpoint of the cooling in °C; writing a value switches the cooling on, writing `None` switches it off. The sensor takes a while to get there: watch `temperature_c` and `is_temperature_reached`. | WARNING |
 | `store_image_data` | `bool` | from `create_camera` | *Addition.* Write every image to disk (in `image_file_path`), see below. | — (always settable) |
 
 **`store_image_data` while recording** switches without a restart: the acquisition, the buffer,
@@ -169,7 +174,8 @@ holds less than one full buffer; the value then stays `False`). A non-`bool` →
 **Reading** returns the camera's actual value; `None` only if it cannot be read. For example,
 `exposure_time_ms` returns the current value even in auto mode. `frame_rate_per_sec` without a
 limit returns the rate the camera actually reaches. `roi` returns `None` when the complete
-sensor is read out.
+sensor is read out. `temperature_setpoint_c` returns `None` while the cooling is off; the measured
+temperature is the read-only `temperature_c`.
 
 **Clamping** (discrete or bounded values):
 - Floats are clamped to their range, logged at INFO. The firmware may round further; the
@@ -180,7 +186,8 @@ sensor is read out.
 **Invalid values** raise exceptions:
 - the wrong type (e.g. a `str`, or `bool` for a number) → `TypeError`,
 - values violating the type constraint (`exposure ≤ 0`, `gain < 0`, `binning < 1`, ROI
-  width ≤ 0) → `ValueError`.
+  width ≤ 0, a temperature setpoint that is `nan` or infinite) → `ValueError`. A negative
+  temperature setpoint is valid.
 
 **A refused write.** If the camera rejects a write although it reports the setting as settable,
 `RuntimeError` is raised and the reason is logged.
@@ -254,13 +261,14 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
 ### 7.1 `None` semantics
 - **At initialisation:** nothing is written to the camera.
 - **Reading a setting:** returns `None` only when the value cannot be read (or for `roi`, when
-  the complete sensor is used).
+  the complete sensor is used, and for `temperature_setpoint_c`, while the cooling is off).
 - **Writing `None`:** means "let the camera decide":
   - exposure and gain: automatic mode,
   - frame rate: no limit,
   - ROI: complete sensor,
   - binning: 1,
-  - trigger: free-run.
+  - trigger: free-run,
+  - temperature setpoint: cooling off.
 
 ### 7.2 ROI and binning
 - **Coordinates.** The ROI is always given in unbinned sensor pixels, relative to `pixel_count`.
@@ -547,7 +555,12 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   - `AcquisitionFrameRate` / `AcquisitionFrameRateEnable` in 1/s,
   - `BinningHorizontal`/`BinningVertical`,
   - `Width`/`Height`/`OffsetX`/`OffsetY` in binned pixels,
-  - `SensorWidth`/`SensorHeight`, else `WidthMax`/`HeightMax` × binning.
+  - `SensorWidth`/`SensorHeight`, else `WidthMax`/`HeightMax` × binning,
+  - `DeviceTemperature` in °C (GenICam SFNC) for `temperature_c`; with a
+    `DeviceTemperatureSelector` its entry `Sensor` is selected when the camera is opened.
+- **Cooling** is not supported yet: `can_set_temperature` is `False` and
+  `temperature_setpoint_c` cannot be set, also on a cooled model. The SDK documents no node
+  names for HikRobot's cooling, and no cooled camera was available to find them (§11).
 - **Pixel formats:**
 
   | Format | Stored as |
@@ -573,8 +586,12 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   - Shot noise: every pixel follows the Poisson statistics (variance = mean) in their normal
     approximation. The noise is seeded with the image number of the session, so a session
     always produces the same images.
-- **Settable:** exposure, gain, frame rate, binning {1, 2, 4} and ROI. **Not settable:**
-  trigger. Exposure and gain do not change the image.
+- **Settable:** exposure, gain, frame rate, binning {1, 2, 4}, ROI and the temperature setpoint.
+  **Not settable:** trigger. Exposure and gain do not change the image.
+- **Cooling (simulated TEC):** the sensor starts at 25 °C with the cooling off. The setpoint range
+  is −20 … 30 °C. `temperature_c` approaches the setpoint (or 25 °C with the cooling off)
+  exponentially with a time constant of 0.3 s, so 25 → −10 °C takes about 1.3 s;
+  `is_temperature_reached` is `True` within 0.5 °C. The temperature does not change the image.
 - **Fixed values:** pixel pitch 5.86 µm, serial `SIM-0001` (or the given serial), index 0.
 - **Vendor options:**
   - `pixel_format` (`"Mono16"` default, or `"Mono8"`),
@@ -617,7 +634,8 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   - frame rate: only the rates the camera offers for the size (e.g. 30 and 60); a request takes
     the nearest. Settable only with two or more. A UVC camera accepts a new rate only while not
     streaming, so a running acquisition restarts the device stream (same session, a short gap);
-  - **not available:** gain in dB (a webcam's gain has no unit), binning, ROI, trigger.
+  - **not available:** gain in dB (a webcam's gain has no unit), binning, ROI, trigger,
+    temperature (UVC has no control for it).
 - **Times.** `time_before_ns` is the moment the frame reached the host, as for every camera; the
   driver's own start-of-exposure timestamp is not recorded (§11).
 - **Frames the camera drops.** The first frame after a start is often marked broken by the driver
@@ -741,7 +759,10 @@ camera first).
 - `start(write_stats=True)` and the write statistics in the sidecar (§7.5),
 - `start(full_policy="wait", wait_timeout_ms=...)`: wait instead of overwriting (§7.5),
 - `store_image_data` as a setting, switchable while recording,
-- the settings JSON in the session comment.
+- the settings JSON in the session comment (with `temperature_c` and `temperature_setpoint_c`
+  since 2.6.0),
+- the sensor temperature and the cooling: `temperature_c`, `temperature_setpoint_c`,
+  `range_temperature_setpoint_c`, `can_set_temperature`, `is_temperature_reached` (2.6.0).
 
 ## 11. Known limitations
 
@@ -760,6 +781,11 @@ camera first).
   size. No ROI, binning, trigger or gain in dB. A camera regulating its exposure delivers black or
   white images for about a second after the start. The YUV conversion of `to_rgba` has no SIMD
   kernels yet.
+- **Temperature.**
+  - HikRobot: only the measured value; the cooling of HikRobot's cooled models is not
+    supported (§8).
+  - The temperature is recorded once per session, at the start (session comment), not per
+    image.
 - **Pixel pitch.** The HikRobot model table is empty, so `pixel_pitch_um` is `None` until
   entries are added.
 - **Untested on hardware.** No HikRobot camera was available during development. Verify these
@@ -768,4 +794,5 @@ camera first).
   - binning enumeration values (assumed to equal the factor),
   - `SensorWidth`/`SensorHeight`,
   - the pixel-format switch,
-  - serial selection.
+  - serial selection,
+  - `DeviceTemperature` and its selector entry `Sensor`.

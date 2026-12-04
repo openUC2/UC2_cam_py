@@ -36,6 +36,11 @@ class HikRobotCamera(Camera):
 
     Firmware units are converted to the interface units (ExposureTime is in
     microseconds on the camera, milliseconds here).
+
+    ``temperature_c`` reads the GenICam node ``DeviceTemperature`` (the sensor's,
+    if the camera has a ``DeviceTemperatureSelector``). Cooling is not supported
+    yet: ``can_set_temperature`` is False, because the node names of HikRobot's
+    cooled models are not documented in the SDK.
     """
 
     VENDOR = "HikRobot"

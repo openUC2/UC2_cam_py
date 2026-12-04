@@ -100,6 +100,14 @@ public:
     bool resetRoi();
     bool lastChangeRestarted() const { return m_lastRestarted.load(); }
 
+    bool canSetTemperature();
+    ValueRange temperatureSetpointRangeC();
+    bool getTemperatureC(double& celsius);
+    bool getTemperatureSetpointC(double& celsius);
+    bool setTemperatureSetpointC(double celsius);
+    bool disableCooling();
+    bool getTemperatureReached(bool& reached);
+
     void setBufferConfig(const CameraBase::BufferConfig& cfg);
     CameraBase::BufferConfig bufferConfig() const;
     bool setStoragePath(const std::string& dirPath);

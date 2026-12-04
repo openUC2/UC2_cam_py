@@ -244,6 +244,9 @@ public:
     /// @param supported [out] the values the enumeration currently accepts.
     bool tryGetEnum(const char* key, unsigned int* cur, std::vector<unsigned int>* supported);
     bool tryGetBool(const char* key, bool* cur);
+    /// Select enumeration entry @p symbol (e.g. "Sensor") by name. Silent like
+    /// the tryGet*() readers, for optional nodes and entries.
+    bool trySetEnumByString(const char* key, const char* symbol);
 
     bool setFloatNode(const char* key, float value);
     bool setIntNode(const char* key, int64_t value);

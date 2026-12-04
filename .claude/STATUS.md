@@ -1,15 +1,18 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-12-02 · Branch `main` · HEAD `9e46661` (Release 2.4.0, Tag `v2.4.0`, gepusht).
-`VERSION` = 2.5.0, uncommittet: der oberste Eintrag (Vendor V4L2, B1). Die Dateien unter
-`.claude/` stehen in `.gitignore`, daher `git add -f`.
+**Stand:** 2026-12-04 · Branch `main` · HEAD `e9e8f4f` (Release 2.5.0, Tag `v2.5.0`).
+`VERSION` = 2.6.0, uncommittet: der oberste Eintrag (Sensortemperatur und Kühlung). Die Dateien
+unter `.claude/` stehen in `.gitignore`, daher `git add -f`.
 Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
-`v2.2.2` (`390c860`), `v2.4.0` (`9e46661`); `v2.5.0` folgt dem Commit. **`v2.3.0` ist verworfen**
-und auf GitHub gelöscht. Die Nummer 2.3.0 wird nicht wieder vergeben.
-**Nächster Schritt:** 2.5.0 committen und taggen (Nutzer). Danach B2 des V4L2-Plans, die
-Regler-API (openPoints.md, „V4L2-Vendor …, Teil B2“); sie wartet auf die ausdrückliche Freigabe.
+`v2.2.2` (`390c860`), `v2.4.0` (`9e46661`), `v2.5.0` (`e9e8f4f`); `v2.6.0` folgt dem Commit.
+**`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird nicht wieder vergeben.
+**Nächster Schritt:** 2.6.0 committen und taggen (Nutzer). Danach B2 des V4L2-Plans, die
+Regler-API (openPoints.md, „V4L2-Vendor …, Teil B2“), jetzt mit IPC-Protokoll 6 und Version
+2.7.0; sie wartet auf die ausdrückliche Freigabe.
 **Alle offenen Punkte** stehen mit Datum und Dringlichkeit in [openPoints.md](openPoints.md).
-**Letzte Arbeitsschritte:** Vendor „V4L2“ (USB-Webcams, B1) mit YUV in `to_rgba`, Version 2.5.0. Davor Release 2.4.0. Davor `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
+**Letzte Arbeitsschritte:** Sensortemperatur und Kühlung (`temperature_c`,
+`temperature_setpoint_c`, simulierter TEC, HikRobot nur Messwert), IPC-Protokoll 5, Version 2.6.0.
+Davor Vendor „V4L2“ (USB-Webcams, B1) mit YUV in `to_rgba`, Version 2.5.0. Davor Release 2.4.0. Davor `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
 durch alle Schichten, dazu das Wait-Gate eines Shared-Memory-Rings, das jetzt auch über
 Prozessgrenzen aufwacht (IPC-Protokoll 4). Davor zerrissene Datensätze mit `kFlagTorn` markiert, das Verlust-Log
 zusammengefasst, ARM-Checkliste §11 zum langen SD-Lauf. Davor ARM-Checkliste §5/§9 (udev-Regel,
@@ -35,9 +38,76 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ## Umgesetzte Pläne (neueste zuerst)
 
-### Vendor „V4L2“ (USB-Webcams), B1: Kamera, Aufzählung, Python-Vendor, YUV in `to_rgba` — Version 2.5.0 — 2026-12-02
+### Sensortemperatur und Kühlung (TEC): `temperature_c`, `temperature_setpoint_c`, `can_set_temperature`, `is_temperature_reached` — Version 2.6.0 — 2026-12-04
 
 **Implementiert:** ja · **Committet:** nein
+
+- **Plan:** `~/.claude/plans/shimmying-spinning-rossum-of-a65f69e5-82e7-4328-b578-7bdb8de45b28.md`,
+  freigegeben am 2026-12-04.
+- **Entscheidungen des Nutzers:**
+  - Properties wie bei den übrigen Einstellungen, keine `get_temperature()`/`set_temperature()`.
+    Messwert und Sollwert haben getrennte Namen.
+  - HikRobot: nur der Messwert. Das SDK im Projekt dokumentiert keine TEC-Knoten (Header,
+    Entwicklerdoku, Parametertabelle geprüft) → openPoints.md, „HikRobot-TEC“.
+  - Temperatur ins Settings-JSON der Session; kein `wait_for_temperature()`.
+- **Python** (`camera.py`):
+  - `temperature_c`: Messwert, nur lesen, auch ohne Kühlung.
+  - `temperature_setpoint_c`:
+    - Lesen gibt `None`, wenn die Kühlung aus ist; Schreiben von `None` schaltet sie aus.
+    - Ein Wert wird auf den Bereich begrenzt und schaltet die Kühlung an.
+    - `nan`/`inf` → `ValueError`; negative Werte sind gültig.
+  - `range_temperature_setpoint_c`, **ohne** das `max(0.0, …)` der übrigen Bereiche.
+  - `can_set_temperature` und `is_temperature_reached` (`None`, wenn kein Sollwert aktiv ist).
+  - Settings-JSON um `temperature_c` und `temperature_setpoint_c` erweitert. Das Init-Log nennt
+    die Temperatur und `temperature=` in der `Settable:`-Zeile.
+- **C++:**
+  - `CameraBase`: sieben virtuelle Hooks mit Standard „nicht vorhanden“, bewusst nicht `= 0`.
+    `V4l2Camera` und `FakeCamera` bleiben dadurch unverändert.
+  - `SimCamera`: TEC ohne eigenen Thread. Die Temperatur wird beim Lesen aus der Zeit berechnet:
+    - 25 °C, Bereich [−20, 30] °C;
+    - τ = 0,3 s, erreicht innerhalb von 0,5 °C;
+    - NaN wird abgewiesen, weil `clampValue()` es durchlässt.
+  - `HikCamera::getTemperatureC()` über `DeviceTemperature`. Im Konstruktor wird einmal still
+    `DeviceTemperatureSelector = Sensor` gewählt, über das neue
+    `MvsCamera::trySetEnumByString()`.
+  - IPC **Protokoll 5**:
+    - `Capability::Temperature`;
+    - `Quantity::TemperatureC` (nur `GetValue`) und `TemperatureSetpointC`;
+    - `Op::DisableCooling`, `Op::TemperatureReached` (Flag known, Flag reached);
+    - alles ans Ende der Enums;
+    - `SetValue`/`Range` auf den Messwert → `MalformedRequest`.
+  - `RemoteCamera`: dieselben sieben Methoden. Bindings in `bindCameraApi()`, dazu `_hik.pyi`.
+- **Tests:**
+  - C++ `[temperature]`:
+    - Simulation: Start, Begrenzen, NaN, Annäherung, erreicht, aus;
+    - `FakeCamera`-Standardwerte;
+    - IPC-Rundreise; die Ablehnung des Messwerts als Ziel steht im Malformed-Test.
+    - `[hardware]`: Wert in (−40, 120) °C, `canSetTemperature()` ist `false`.
+  - Python:
+    - `test_api_surface` und `test_properties`, mit eigenem Bereichstest, weil negativ erlaubt;
+    - `test_settings`: Rundreise, Begrenzen, aus, erreicht bei −10 °C, Prüfung der Argumente,
+      nicht einstellbar;
+    - `test_session`: JSON-Felder.
+- **Geprüft** (x86, Fedora, Laptop-Webcam „HD Webcam“ als V4L2-Gerät):
+  - `uv run all_tests`: C++ 191/191, Python 499 bestanden, 50 übersprungen.
+  - `uv run py_versions` (3.12–3.15): je 499 bestanden, 50 übersprungen.
+  - `build/core` 185/185, `build/core-nomvs` 170/170, `ctest --preset asan` 191/191.
+  - Beide Bauwege ohne Warnungen; `uvx ruff check` sauber.
+  - Von Hand (Simulated, eigener Prozess): Sollwert −10 °C nach etwa 1,6 s erreicht, JSON mit
+    beiden Werten, `None` schaltet ab.
+  - **Nicht geprüft:** HikRobot-Hardware (`DeviceTemperature`, Selector) → Spec §11 und
+    openPoints.
+- **Doku:**
+  - Spec (Kopf 2.6.0, §1, §3, §4, §7.1, §8, §10, §11), CHANGELOG `[2.6.0]`, README.
+  - openPoints.md: B2 → Protokoll 6 / 2.7.0; neu „HikRobot-TEC …“ (Mittel) und
+    „Temperatur je Bild …“ (Niedrig).
+- **Befehle für den Nutzer:**
+  - `git add -u` (es gibt keine neuen Dateien), Commit.
+  - Dann `git tag -a v2.6.0 -m "uc2_cam_py 2.6.0"` und `git push --follow-tags`.
+
+### Vendor „V4L2“ (USB-Webcams), B1: Kamera, Aufzählung, Python-Vendor, YUV in `to_rgba` — Version 2.5.0 — 2026-12-02
+
+**Implementiert:** ja · **Committet:** ja (`e9e8f4f`, Tag `v2.5.0`)
 
 - **Plan:** `~/.claude/plans/vast-fluttering-crayon.md`, am 2026-12-02 an den Stand 2.4.0
   angepasst und für A2 und B1 freigegeben. B2 (Regler-API) wartet → openPoints.md.

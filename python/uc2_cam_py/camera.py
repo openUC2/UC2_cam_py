@@ -5,7 +5,8 @@
 errors) is in ``Docs/UC2_cam_py_interface.md``.
 
 Units: exposure in milliseconds, frame rate in frames per second, gain in dB,
-ROI ``(x, y, width, height)`` in unbinned sensor pixels.
+temperature in degrees Celsius, ROI ``(x, y, width, height)`` in unbinned
+sensor pixels.
 """
 
 from __future__ import annotations
@@ -249,9 +250,11 @@ class Camera:
             f"Camera initialised: {self.VENDOR} {b.model}, serial {b.serial}, "
             f"{b.connection_type}, index {b.index}"
         )
+        temperature = b.get_temperature_c()
         self._log.info(
             f"Sensor {self._pixel_count[0]}x{self._pixel_count[1]} px, pitch "
             f"{self.pixel_pitch_um} um, image {size[0]}x{size[1]} {fmt}, binning {self.binning}"
+            + ("" if temperature is None else f", temperature {temperature:.1f} degC")
         )
         self._log.info(
             f"Buffer {self._buffer_size} slots ({self._buffer_size * frame_bytes / 2**20:.1f} MiB), "
@@ -261,7 +264,7 @@ class Camera:
             "Settable: "
             + ", ".join(
                 f"{name}={getattr(self, 'can_set_' + name)}"
-                for name in ("exposure", "gain", "frame_rate", "binning", "trigger")
+                for name in ("exposure", "gain", "frame_rate", "binning", "trigger", "temperature")
             )
         )
 
@@ -375,6 +378,11 @@ class Camera:
         return bool(self._backend.can_set_roi())
 
     @property
+    def can_set_temperature(self) -> bool:
+        """bool: Whether a temperature setpoint can be set, i.e. the camera has cooling (addition)."""
+        return bool(self._backend.can_set_temperature())
+
+    @property
     def range_exposure_time_ms(self) -> Range | None:
         """tuple[float, float] | None: (min, max) exposure time in ms; None if not settable."""
         r = self._backend.exposure_range_ms()
@@ -391,6 +399,13 @@ class Camera:
         """tuple[float, float] | None: (min, max) gain in dB; None if not settable."""
         r = self._backend.gain_range_db()
         return None if r is None else (max(0.0, float(r[0])), float(r[1]))
+
+    @property
+    def range_temperature_setpoint_c(self) -> Range | None:
+        """tuple[float, float] | None: (min, max) temperature setpoint in degrees Celsius;
+        None if not settable (addition). Unlike the other ranges, min may be negative."""
+        r = self._backend.temperature_setpoint_range_c()
+        return None if r is None else (float(r[0]), float(r[1]))
 
     @property
     def range_binning(self) -> list[int]:
@@ -587,6 +602,58 @@ class Camera:
         if not self._backend.set_gain_db(v):
             raise RuntimeError("the camera refused the gain (see log)")
         self._report_applied("gain_db", v, self._backend.get_gain_db(), "dB")
+
+    @property
+    def temperature_c(self) -> float | None:
+        """float | None: Measured sensor temperature in degrees Celsius (addition).
+
+        Read-only; also available on cameras without cooling. None if the
+        camera does not report it. The setpoint is :attr:`temperature_setpoint_c`.
+        """
+        return self._backend.get_temperature_c()
+
+    @property
+    def temperature_setpoint_c(self) -> float | None:
+        """float | None: Temperature setpoint of the cooling in degrees Celsius (addition).
+
+        Reading returns None while the cooling is off (or there is none).
+        Writing clamps to :attr:`range_temperature_setpoint_c` and switches the
+        cooling on; ``None`` switches it off. The sensor then takes a while to
+        get there, see :attr:`temperature_c` and :attr:`is_temperature_reached`.
+        Not settable: warning, no change.
+        """
+        return self._backend.get_temperature_setpoint_c()
+
+    @temperature_setpoint_c.setter
+    def temperature_setpoint_c(self, value: float | None) -> None:
+        self._require_open()
+        if value is not None and not _is_real(value):
+            raise TypeError(f"temperature_setpoint_c must be a number or None, got {type(value).__name__}")
+        if value is not None and not math.isfinite(value):
+            raise ValueError(f"temperature_setpoint_c must be finite, got {value}")
+        if not self.can_set_temperature:
+            self._log.warning("temperature_setpoint_c cannot be set on this camera - ignored")
+            return
+        if value is None:
+            if self._backend.disable_cooling():
+                self._log.info("Cooling: off")
+            else:
+                self._log.warning("The cooling cannot be switched off on this camera - ignored")
+            return
+        v = self._clamp("temperature_setpoint_c", float(value), self.range_temperature_setpoint_c, "degC")
+        if not self._backend.set_temperature_setpoint_c(v):
+            raise RuntimeError("the camera refused the temperature setpoint (see log)")
+        self._report_applied("temperature_setpoint_c", v, self._backend.get_temperature_setpoint_c(), "degC")
+
+    @property
+    def is_temperature_reached(self) -> bool | None:
+        """bool | None: Whether the sensor has reached :attr:`temperature_setpoint_c` (addition).
+
+        None if there is no setpoint to reach: the camera has no cooling, the
+        cooling is off, or the camera cannot tell.
+        """
+        reached = self._backend.temperature_reached()
+        return None if reached is None else bool(reached)
 
     @property
     def binning(self) -> int:
@@ -874,6 +941,8 @@ class Camera:
             "exposure_time_ms": self.exposure_time_ms,
             "gain_db": self.gain_db,
             "frame_rate_per_sec": self.frame_rate_per_sec,
+            "temperature_c": self.temperature_c,
+            "temperature_setpoint_c": self.temperature_setpoint_c,
             "binning": self.binning,
             "roi": self.roi,
             "pixel_count": self._pixel_count,

@@ -4,6 +4,35 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (see "Versioning" in the README).
 
+## [2.6.0] - 2026-12-04
+
+### Added
+
+- **Sensor temperature and cooling.** New on `Camera`:
+  - `temperature_c`: the measured sensor temperature in °C (read-only), also on a camera
+    without cooling;
+  - `temperature_setpoint_c`: the setpoint of the cooling (e.g. a TEC) in °C. A value switches
+    the cooling on and is clamped to `range_temperature_setpoint_c`; `None` switches it off and
+    is what reading returns while it is off. `nan`/`inf` raise `ValueError`; negative values are
+    valid;
+  - `range_temperature_setpoint_c`: unlike the other ranges, its minimum may be negative;
+  - `can_set_temperature`;
+  - `is_temperature_reached`: `None` if there is no setpoint to reach.
+  - The settings JSON of every session (`ImgMetaData.comment`) carries `temperature_c` and
+    `temperature_setpoint_c` at the start. The init log names the temperature.
+- **Per vendor:**
+  - Simulated: a simulated TEC (25 °C without cooling, setpoint −20 … 30 °C, time constant
+    0.3 s, reached within 0.5 °C).
+  - HikRobot: the measured value from `DeviceTemperature` (selector `Sensor`, if there is one).
+    Cooling is not supported yet, because the SDK documents no node names for it, so
+    `can_set_temperature` stays `False`. Not yet tried on a camera.
+  - V4L2: no temperature.
+
+### Changed
+
+- The protocol between the application and a camera process is version 5 (temperature).
+  `CameraBase` has seven optional temperature hooks; they default to "not available".
+
 ## [2.5.0] - 2026-12-02
 
 ### Added

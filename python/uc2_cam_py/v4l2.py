@@ -7,7 +7,8 @@ offers YUYV, two bytes per pixel: ``ImgData.data`` then has the shape
 Compressed formats (MJPG, H264) are not offered.
 
 Pixel format, size and frame rate are chosen when the camera is opened. Gain
-in dB, binning, ROI and trigger are not available: a webcam's gain has no unit.
+in dB, binning, ROI, trigger and temperature are not available: a webcam's gain
+has no unit, and UVC has no control for a temperature.
 A camera that regulates its exposure delivers black or white images for about
 a second after the start.
 """

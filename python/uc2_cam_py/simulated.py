@@ -45,6 +45,10 @@ class SimulatedCamera(Camera):
         frame_rate: Initial frame rate in 1/s (default 10).
 
     Exposure and gain are accepted and reported, but do not change the image.
+
+    Simulated cooling: the sensor starts at 25 degC; ``temperature_setpoint_c``
+    accepts -20 to 30 degC, and ``temperature_c`` approaches it exponentially
+    with a time constant of 0.3 s (``is_temperature_reached`` within 0.5 degC).
     """
 
     VENDOR = "Simulated"

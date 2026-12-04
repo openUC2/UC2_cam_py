@@ -592,6 +592,11 @@ bool MvsCamera::tryGetBool(const char* key, bool* cur)
     return true;
 }
 
+bool MvsCamera::trySetEnumByString(const char* key, const char* symbol)
+{
+    return m_handle != nullptr && MV_CC_SetEnumValueByString(m_handle, key, symbol) == MV_OK;
+}
+
 bool MvsCamera::setFloatNode(const char* key, float value)
 {
     if (m_handle == nullptr)

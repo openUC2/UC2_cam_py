@@ -6,7 +6,8 @@ buffer, recording to disk and zero-copy image access.
 ## Scope
 
 - **Python interface** (`uc2_cam_py`): open a camera with `create_camera()`,
-  set exposure / frame rate / gain / binning / ROI, start and stop acquisition,
+  set exposure / frame rate / gain / binning / ROI, read the sensor temperature and set the
+  cooling of a cooled camera, start and stop acquisition,
   read images as numpy arrays without copying, record to disk. The full
   specification is [Docs/UC2_cam_py_interface.md](Docs/UC2_cam_py_interface.md).
 - **Vendors:** HikRobot cameras (GigE Vision and USB3 Vision, via the MVS SDK that ships
@@ -261,6 +262,10 @@ with uc2_cam_py.create_camera(
     cam.gain_db = None                  # automatic gain
     cam.binning = 2
     cam.roi = (100, 100, 800, 600)      # (x, y, width, height), unbinned sensor pixels
+    print(cam.temperature_c)            # sensor temperature in degC, None if not reported
+    if cam.can_set_temperature:         # the camera has cooling (e.g. a TEC)
+        cam.temperature_setpoint_c = -10.0   # None switches the cooling off
+        print(cam.is_temperature_reached)    # False until the sensor gets there
 
     cam.start()
     img: ImgData | None = cam.get_last_image()

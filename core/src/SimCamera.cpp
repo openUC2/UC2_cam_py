@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 #include <vector>
 
@@ -172,6 +173,76 @@ bool SimCamera::setGainAuto()
 {
     std::lock_guard<std::mutex> lk(m_stateMtx);
     m_gainAuto = true;
+    return true;
+}
+
+// --- Temperature (simulated TEC) ---------------------------------------------
+
+double SimCamera::temperatureNowLocked(std::chrono::steady_clock::time_point now) const
+{
+    const double target = m_coolingOn ? m_setpointC : kAmbientC;
+    const double dt     = std::chrono::duration<double>(now - m_tempStart).count();
+    return target + (m_tempStartC - target) * std::exp(-std::max(dt, 0.0) / kCoolingTauS);
+}
+
+void SimCamera::retargetLocked(bool coolingOn, double setpointC)
+{
+    const auto now = std::chrono::steady_clock::now();
+    m_tempStartC = temperatureNowLocked(now);
+    m_tempStart  = now;
+    m_coolingOn  = coolingOn;
+    m_setpointC  = setpointC;
+}
+
+ValueRange SimCamera::temperatureSetpointRangeC()
+{
+    return ValueRange{ true, kMinSetpointC, kMaxSetpointC };
+}
+
+bool SimCamera::getTemperatureC(double& celsius)
+{
+    std::lock_guard<std::mutex> lk(m_stateMtx);
+    celsius = temperatureNowLocked(std::chrono::steady_clock::now());
+    return true;
+}
+
+bool SimCamera::getTemperatureSetpointC(double& celsius)
+{
+    std::lock_guard<std::mutex> lk(m_stateMtx);
+    if (!m_coolingOn)
+    {
+        return false;
+    }
+    celsius = m_setpointC;
+    return true;
+}
+
+bool SimCamera::setTemperatureSetpointC(double celsius)
+{
+    if (!std::isfinite(celsius))
+    {
+        return false;   // clampValue() would let NaN through
+    }
+    std::lock_guard<std::mutex> lk(m_stateMtx);
+    retargetLocked(true, clampValue(celsius, kMinSetpointC, kMaxSetpointC));
+    return true;
+}
+
+bool SimCamera::disableCooling()
+{
+    std::lock_guard<std::mutex> lk(m_stateMtx);
+    retargetLocked(false, m_setpointC);
+    return true;
+}
+
+bool SimCamera::getTemperatureReached(bool& reached)
+{
+    std::lock_guard<std::mutex> lk(m_stateMtx);
+    if (!m_coolingOn)
+    {
+        return false;
+    }
+    reached = std::fabs(temperatureNowLocked(std::chrono::steady_clock::now()) - m_setpointC) <= kReachedTolC;
     return true;
 }
 

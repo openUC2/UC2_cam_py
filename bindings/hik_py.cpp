@@ -407,6 +407,22 @@ void bindCameraApi(py::class_<Cam, Holder>& cls)
         .def("reset_roi", &Cam::resetRoi, GilFree())
         .def("last_change_restarted", &Cam::lastChangeRestarted)
 
+        .def("can_set_temperature", &Cam::canSetTemperature, GilFree())
+        .def("temperature_setpoint_range_c", [](Cam& c) {
+                return rangeOrNone(noGil([&c] { return c.temperatureSetpointRangeC(); })); },
+            "tuple[float, float] | None: (min, max) setpoint in degrees Celsius (min may be negative).")
+        .def("get_temperature_c", [](Cam& c) {
+                return valueOrNone<double>([&c](double& v) { return c.getTemperatureC(v); }); },
+            "float | None: Measured sensor temperature in degrees Celsius.")
+        .def("get_temperature_setpoint_c", [](Cam& c) {
+                return valueOrNone<double>([&c](double& v) { return c.getTemperatureSetpointC(v); }); },
+            "float | None: Setpoint in degrees Celsius; None if not settable or cooling is off.")
+        .def("set_temperature_setpoint_c", &Cam::setTemperatureSetpointC, py::arg("celsius"), GilFree())
+        .def("disable_cooling", &Cam::disableCooling, GilFree())
+        .def("temperature_reached", [](Cam& c) {
+                return valueOrNone<bool>([&c](bool& v) { return c.getTemperatureReached(v); }); },
+            "bool | None: Setpoint reached; None if unknown (not settable, cooling off).")
+
         .def("set_buffer_config",
              [](Cam& c, uint32_t slot_count, const std::string& storage_path,
                 const std::string& comment, bool write_stats, const std::string& full_policy,

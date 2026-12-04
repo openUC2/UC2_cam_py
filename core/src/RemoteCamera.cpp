@@ -66,6 +66,8 @@ const char* opName(Op op)
     case Op::SimSpotPosition:       return "spot position query";
     case Op::SimExposureAuto:       return "auto query";
     case Op::SimGainAuto:           return "auto query";
+    case Op::DisableCooling:        return "cooling setting";
+    case Op::TemperatureReached:    return "temperature query";
     default:                        return "request";
     }
 }
@@ -709,6 +711,42 @@ bool RemoteCamera::setRoi(const SensorRoi& roi)
 bool RemoteCamera::resetRoi()
 {
     return sessionCall([this] { return callFlag(newRequest(Op::ResetRoi), kSlowMs); });
+}
+
+// --- Temperature -------------------------------------------------------------
+
+bool RemoteCamera::canSetTemperature()
+{
+    return callFlag(withCapability(newRequest(Op::CanSet), ipc::Capability::Temperature), kFastMs);
+}
+
+ValueRange RemoteCamera::temperatureSetpointRangeC() { return callRange(ipc::Quantity::TemperatureSetpointC); }
+bool RemoteCamera::getTemperatureC(double& celsius)  { return callValue(ipc::Quantity::TemperatureC, celsius); }
+
+bool RemoteCamera::getTemperatureSetpointC(double& celsius)
+{
+    return callValue(ipc::Quantity::TemperatureSetpointC, celsius);
+}
+
+bool RemoteCamera::setTemperatureSetpointC(double celsius)
+{
+    return callFlag(withValue(newRequest(Op::SetValue), ipc::Quantity::TemperatureSetpointC, celsius), kFastMs);
+}
+
+bool RemoteCamera::disableCooling() { return callFlag(newRequest(Op::DisableCooling), kFastMs); }
+
+bool RemoteCamera::getTemperatureReached(bool& reached)
+{
+    Message req = newRequest(Op::TemperatureReached);
+    Reply r;
+    bool known = false;
+    bool v     = false;
+    if (!callLogged(req, r, kFastMs) || !r.msg.getFlag(known) || !r.msg.getFlag(v) || !known)
+    {
+        return false;
+    }
+    reached = v;
+    return true;
 }
 
 void RemoteCamera::setBufferConfig(const CameraBase::BufferConfig& cfg)

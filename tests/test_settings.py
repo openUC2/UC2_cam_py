@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -85,6 +86,51 @@ def test_gain_validation_and_auto(sim_camera) -> None:
     assert sim_camera._backend.gain_auto()
 
 
+# ------------------------------------------------------------------ temperature
+
+def test_temperature_setpoint_round_trip_clamping_and_off(camera, rec_logger) -> None:
+    if not camera.can_set_temperature:
+        pytest.skip("temperature not settable")
+    lo, hi = camera.range_temperature_setpoint_c
+    want = (lo + hi) / 2
+    camera.temperature_setpoint_c = want
+    assert camera.temperature_setpoint_c == pytest.approx(want, abs=0.1)
+
+    camera.temperature_setpoint_c = lo - 100
+    assert camera.temperature_setpoint_c == pytest.approx(lo, abs=0.1)
+    assert rec_logger.has("INFO", "clamped")
+
+    camera.temperature_setpoint_c = None
+    assert camera.temperature_setpoint_c is None
+    assert camera.is_temperature_reached is None
+    assert rec_logger.has("INFO", "Cooling: off")
+
+
+def test_temperature_reaches_a_negative_setpoint(camera) -> None:
+    if not camera.can_set_temperature:
+        pytest.skip("temperature not settable")
+    if camera.vendor != "Simulated":
+        pytest.skip("only the simulated cooling settles within a test's time")
+    camera.temperature_setpoint_c = -10.0
+    assert camera.is_temperature_reached is False
+    deadline = time.monotonic() + 5.0
+    while not camera.is_temperature_reached and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert camera.is_temperature_reached is True
+    assert camera.temperature_c == pytest.approx(-10.0, abs=0.5)
+
+
+@pytest.mark.parametrize(
+    "bad, error",
+    [("5", TypeError), (True, TypeError), (float("nan"), ValueError), (float("inf"), ValueError),
+     (-float("inf"), ValueError)],
+)
+def test_temperature_setpoint_rejects_invalid_values(sim_camera, bad, error) -> None:
+    with pytest.raises(error):
+        sim_camera.temperature_setpoint_c = bad
+    assert sim_camera.temperature_setpoint_c is None   # nothing was switched on
+
+
 # ---------------------------------------------------------------------- binning
 
 def test_binning_snaps_to_the_nearest_allowed_value(camera, rec_logger) -> None:
@@ -164,6 +210,7 @@ def test_roi_rejects_invalid_values(sim_camera, bad, error) -> None:
         ("can_set_gain", "gain_db", 3.0, "WARNING"),
         ("can_set_binning", "binning", 2, "WARNING"),
         ("can_set_roi", "roi", (0, 0, 100, 100), "WARNING"),
+        ("can_set_temperature", "temperature_setpoint_c", -5.0, "WARNING"),
     ],
 )
 def test_not_settable_logs_and_keeps_the_value(sim_camera, rec_logger, monkeypatch,

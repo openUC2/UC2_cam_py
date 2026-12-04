@@ -37,7 +37,9 @@ namespace hik {
 ///    the nearest. UVC accepts a new rate only while not streaming, so a
 ///    running stream is restarted for it (same session, a short gap);
 ///  - gain in dB, binning, ROI and trigger: not available (a UVC gain has no
-///    unit). Sensor and image size are the size chosen when opening.
+///    unit). Sensor and image size are the size chosen when opening;
+///  - temperature: not available (UVC has no standard control for it), so the
+///    CameraBase defaults apply.
 /// A camera that is unplugged ends the acquisition (reportDeviceLost()).
 class V4l2Camera : public CameraBase
 {

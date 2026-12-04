@@ -105,6 +105,13 @@ HikCamera::HikCamera(Opened&& o)
     // capability is therefore taken now and refreshed whenever stopped.
     m_canBinning = m_cam->isWritable("BinningHorizontal");
     m_canRoi     = m_cam->isWritable("Width");
+    if (exists(*m_cam, "DeviceTemperature"))
+    {
+        const bool sensor = exists(*m_cam, "DeviceTemperatureSelector")
+                         && m_cam->trySetEnumByString("DeviceTemperatureSelector", "Sensor");
+        DBG(std::string("HikCamera: DeviceTemperature reports ")
+            + (sensor ? "the sensor" : "the camera's default source"));
+    }
 }
 
 HikCamera::~HikCamera()
@@ -301,6 +308,11 @@ bool HikCamera::getFrameRate(double& fps)
 bool HikCamera::getGainDb(double& db)
 {
     return m_cam->tryGetFloat("Gain", &db, nullptr, nullptr);
+}
+
+bool HikCamera::getTemperatureC(double& celsius)
+{
+    return m_cam->tryGetFloat("DeviceTemperature", &celsius, nullptr, nullptr);
 }
 
 bool HikCamera::readBinning(const char* key, uint32_t& factor)

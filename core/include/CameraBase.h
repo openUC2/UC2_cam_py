@@ -26,8 +26,8 @@
 ///    a shared_ptr, so a reader can never outlive the memory it points into.
 ///
 /// Units at this interface: exposure in milliseconds, frame rate in frames per
-/// second, gain in dB, ROI in UNBINNED sensor pixels. Each device converts to
-/// whatever its firmware uses.
+/// second, gain in dB, temperature in degrees Celsius, ROI in UNBINNED sensor
+/// pixels. Each device converts to whatever its firmware uses.
 
 namespace hik {
 
@@ -208,6 +208,28 @@ public:
     bool setRoi(const SensorRoi& roi);
     /// Full sensor (no ROI). Restarts a running acquisition.
     bool resetRoi();
+
+    // --- Temperature (degrees Celsius) -----------------------------------
+    // Optional, unlike the settings above: most devices have no temperature
+    // sensor and no cooling, so these default to "not available" instead of
+    // being pure virtual. A device overrides what it has; reading the sensor
+    // temperature does not need cooling.
+
+    /// @return true if a temperature setpoint can be set (the device has cooling, e.g. a TEC).
+    virtual bool canSetTemperature() { return false; }
+    /// Setpoint range in degrees Celsius (min may be negative); invalid if not settable.
+    virtual ValueRange temperatureSetpointRangeC() { return ValueRange(); }
+    /// Measured sensor temperature in degrees Celsius; false if not readable.
+    virtual bool getTemperatureC(double& /*celsius*/) { return false; }
+    /// Current setpoint in degrees Celsius; false if not settable or cooling is off.
+    virtual bool getTemperatureSetpointC(double& /*celsius*/) { return false; }
+    /// Set the setpoint (clamped to temperatureSetpointRangeC()) and switch cooling on.
+    virtual bool setTemperatureSetpointC(double /*celsius*/) { return false; }
+    /// Switch cooling off; the sensor drifts back to its uncooled temperature.
+    virtual bool disableCooling() { return false; }
+    /// @param reached [out] true once the measured temperature has reached the setpoint.
+    /// @return false if that is unknown: not settable, cooling off, or not readable.
+    virtual bool getTemperatureReached(bool& /*reached*/) { return false; }
 
     // --- Acquisition ------------------------------------------------------
     /// Buffer settings for the next start().

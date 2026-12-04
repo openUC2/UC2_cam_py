@@ -134,6 +134,14 @@ TEST_CASE("HikCamera parameters round-trip in interface units", "[hardware]")
             REQUIRE(cam.getExposureMs(got));
             CHECK(got == Catch::Approx(want).epsilon(0.1));
         }
+        // Only the measured value; HikRobot cooling is not supported (yet).
+        CHECK_FALSE(cam.canSetTemperature());
+        double celsius = 0.0;
+        if (cam.getTemperatureC(celsius))
+        {
+            CHECK(celsius > -40.0);
+            CHECK(celsius < 120.0);
+        }
         if (cam.canSetRoi())
         {
             hik::SensorRoi roi;

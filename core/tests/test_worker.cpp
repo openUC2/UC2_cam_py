@@ -27,12 +27,14 @@
 
 #include "CamIpc.h"
 #include "RemoteCamera.h"
+#include "SimCamera.h"
 #include "SimPattern.h"
 #include "UC2Version.h"
 #include "test_image_helpers.h"
 
 using hik::CameraBase;
 using hik::RemoteCamera;
+using hik::SimCamera;
 using hik::ipc::Kind;
 using hik::ipc::Message;
 using hik::ipc::Op;
@@ -604,6 +606,35 @@ TEST_CASE("the wait policy reaches the ring of the camera process", "[worker]")
     cam->close();
 }
 
+TEST_CASE("the temperature travels through the camera process", "[worker][temperature]")
+{
+    std::unique_ptr<RemoteCamera> cam = openSim();   // protocol 5
+    CHECK(cam->canSetTemperature());
+    const hik::ValueRange r = cam->temperatureSetpointRangeC();
+    REQUIRE(r.valid);
+    CHECK(r.min == Catch::Approx(SimCamera::kMinSetpointC));   // negative: no clamping to >= 0 on the way
+    CHECK(r.max == Catch::Approx(SimCamera::kMaxSetpointC));
+
+    double t = 0.0;
+    bool reached = true;
+    REQUIRE(cam->getTemperatureC(t));
+    CHECK(t == Catch::Approx(SimCamera::kAmbientC));
+    CHECK_FALSE(cam->getTemperatureSetpointC(t));
+    CHECK_FALSE(cam->getTemperatureReached(reached));
+
+    REQUIRE(cam->setTemperatureSetpointC(-5.0));
+    REQUIRE(cam->getTemperatureSetpointC(t));
+    CHECK(t == Catch::Approx(-5.0));
+    CHECK(eventually([&] { bool now = false; return cam->getTemperatureReached(now) && now; }, 3000));
+    REQUIRE(cam->getTemperatureC(t));
+    CHECK(t == Catch::Approx(-5.0).margin(SimCamera::kReachedTolC));
+
+    REQUIRE(cam->disableCooling());
+    CHECK_FALSE(cam->getTemperatureSetpointC(t));
+    CHECK_FALSE(cam->getTemperatureReached(reached));
+    cam->close();
+}
+
 TEST_CASE("the log messages of the camera process carry its source tag", "[worker]")
 {
     struct Seen
@@ -733,6 +764,14 @@ TEST_CASE("the camera process rejects malformed requests and keeps serving", "[w
     CHECK(err == static_cast<uint32_t>(hik::ipc::ErrorKind::Runtime));
     REQUIRE(r.getStr(text));
     CHECK(text.find("unknown full policy 7") != std::string::npos);
+
+    Message readOnly = w.request(Op::SetValue);
+    readOnly.putU32(static_cast<uint32_t>(hik::ipc::Quantity::TemperatureC)).putF64(-5.0);
+    r = w.call(readOnly);
+    REQUIRE(r.getU32(err));
+    CHECK(err == static_cast<uint32_t>(hik::ipc::ErrorKind::Runtime));
+    REQUIRE(r.getStr(text));
+    CHECK(text.find("the measured temperature cannot be set") != std::string::npos);
 
     Message unknown(Kind::Request, static_cast<Op>(9999), 500);
     r = w.call(unknown);

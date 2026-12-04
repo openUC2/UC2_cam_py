@@ -25,8 +25,10 @@ namespace hik {
 namespace ipc {
 
 static const uint32_t kMagic           = 0x43324355u;   ///< "UC2C" in memory order
-static const uint16_t kProtocolVersion = 4;   ///< 2: Hello carries the software version; 3: SetBufferConfig carries writeStats;
-                                              ///< 4: SetBufferConfig carries the full policy and its wait timeout
+static const uint16_t kProtocolVersion = 5;   ///< 2: Hello carries the software version; 3: SetBufferConfig carries writeStats;
+                                              ///< 4: SetBufferConfig carries the full policy and its wait timeout;
+                                              ///< 5: temperature (Capability::Temperature, Quantity::TemperatureC /
+                                              ///<    TemperatureSetpointC, DisableCooling, TemperatureReached)
 static const size_t   kHeadBytes       = 16;
 static const size_t   kMaxMessageBytes = 64 * 1024;     ///< far above the largest message (an 8 KiB comment)
 
@@ -76,14 +78,18 @@ enum class Op : uint16_t
     StreamStats,        ///< -> i64 saved, i64 dropped, flag error
     SimSpotPosition,    ///< i64 sequence -> f64 x, f64 y  (Simulated only)
     SimExposureAuto,    ///< -> flag                      (Simulated only)
-    SimGainAuto         ///< -> flag                      (Simulated only)
+    SimGainAuto,        ///< -> flag                      (Simulated only)
+    DisableCooling,     ///< -> flag
+    TemperatureReached  ///< -> flag known, flag reached
 };
 
 /// Argument of Op::CanSet.
-enum class Capability : uint32_t { Exposure = 0, Gain, FrameRate, Binning, Trigger, Roi };
+enum class Capability : uint32_t { Exposure = 0, Gain, FrameRate, Binning, Trigger, Roi, Temperature };
 
-/// Argument of Op::Range / GetValue / SetValue / SetAuto.
-enum class Quantity : uint32_t { ExposureMs = 0, FrameRate, GainDb };
+/// Argument of Op::Range / GetValue / SetValue / SetAuto. TemperatureC is the
+/// measured value and can only be read (GetValue); TemperatureSetpointC takes
+/// Range, GetValue and SetValue.
+enum class Quantity : uint32_t { ExposureMs = 0, FrameRate, GainDb, TemperatureC, TemperatureSetpointC };
 
 /// Leading field of every Response: 0 on success, else the C++ exception the
 /// camera process ran into, so the application can rethrow the same type.

@@ -359,6 +359,7 @@ bool Worker::handle(Message& req)
         case Capability::Binning:   v = cam().canSetBinning();   break;
         case Capability::Trigger:   v = cam().canSetTrigger();   break;
         case Capability::Roi:       v = cam().canSetRoi();       break;
+        case Capability::Temperature: v = cam().canSetTemperature(); break;
         default: throw MalformedRequest("unknown capability " + std::to_string(what));
         }
         reply(req, [v](Message& m) { m.putFlag(v); });
@@ -374,6 +375,9 @@ bool Worker::handle(Message& req)
         case Quantity::ExposureMs: r = cam().exposureRangeMs(); break;
         case Quantity::FrameRate:  r = cam().frameRateRange();  break;
         case Quantity::GainDb:     r = cam().gainRangeDb();     break;
+        case Quantity::TemperatureSetpointC: r = cam().temperatureSetpointRangeC(); break;
+        case Quantity::TemperatureC:
+            throw MalformedRequest("the measured temperature has no range");
         default: throw MalformedRequest("unknown quantity " + std::to_string(what));
         }
         reply(req, [&r](Message& m) { m.putFlag(r.valid).putF64(r.min).putF64(r.max); });
@@ -400,6 +404,8 @@ bool Worker::handle(Message& req)
         case Quantity::ExposureMs: ok = cam().getExposureMs(v); break;
         case Quantity::FrameRate:  ok = cam().getFrameRate(v);  break;
         case Quantity::GainDb:     ok = cam().getGainDb(v);     break;
+        case Quantity::TemperatureC:         ok = cam().getTemperatureC(v);         break;
+        case Quantity::TemperatureSetpointC: ok = cam().getTemperatureSetpointC(v); break;
         default: throw MalformedRequest("unknown quantity " + std::to_string(what));
         }
         reply(req, [ok, v](Message& m) { m.putFlag(ok).putF64(v); });
@@ -448,6 +454,9 @@ bool Worker::handle(Message& req)
         case Quantity::ExposureMs: ok = cam().setExposureMs(v); break;
         case Quantity::FrameRate:  ok = cam().setFrameRate(v);  break;
         case Quantity::GainDb:     ok = cam().setGainDb(v);     break;
+        case Quantity::TemperatureSetpointC: ok = cam().setTemperatureSetpointC(v); break;
+        case Quantity::TemperatureC:
+            throw MalformedRequest("the measured temperature cannot be set");
         default: throw MalformedRequest("unknown quantity " + std::to_string(what));
         }
         reply(req, [ok](Message& m) { m.putFlag(ok); });
@@ -472,6 +481,21 @@ bool Worker::handle(Message& req)
     {
         const bool ok = cam().disableFrameRateLimit();
         reply(req, [ok](Message& m) { m.putFlag(ok); });
+        return true;
+    }
+
+    case Op::DisableCooling:
+    {
+        const bool ok = cam().disableCooling();
+        reply(req, [ok](Message& m) { m.putFlag(ok); });
+        return true;
+    }
+
+    case Op::TemperatureReached:
+    {
+        bool reached = false;
+        const bool known = cam().getTemperatureReached(reached);
+        reply(req, [known, reached](Message& m) { m.putFlag(known).putFlag(known && reached); });
         return true;
     }
 

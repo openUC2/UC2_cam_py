@@ -17,8 +17,10 @@ READ_ONLY = [
     "range_exposure_time_ms", "range_frame_rate_per_sec", "range_gain_db", "range_binning",
     "pixel_count", "pixel_pitch_um", "pixel_size_um", "connection_type", "vendor", "serial",
     "index", "buffer_size", "is_recording", "process_id",
+    "can_set_temperature", "range_temperature_setpoint_c", "temperature_c", "is_temperature_reached",
 ]
-SETTINGS = ["exposure_time_ms", "frame_rate_per_sec", "gain_db", "binning", "trigger", "roi"]
+SETTINGS = ["exposure_time_ms", "frame_rate_per_sec", "gain_db", "binning", "trigger", "roi",
+            "temperature_setpoint_c"]
 METHODS = [
     "get_last_image", "wait_for_image", "set_image_callback", "get_image", "get_image_info",
     "start", "stop", "close",

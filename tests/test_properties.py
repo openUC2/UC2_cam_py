@@ -21,7 +21,7 @@ def _check_range(rng, settable: bool) -> None:
 
 def test_capabilities_are_bools(camera) -> None:
     for name in ("can_set_gain", "can_set_frame_rate", "can_set_binning", "can_set_trigger",
-                 "can_set_exposure", "can_set_roi"):
+                 "can_set_exposure", "can_set_roi", "can_set_temperature"):
         assert isinstance(getattr(camera, name), bool), name
 
 
@@ -29,6 +29,22 @@ def test_ranges_follow_the_capabilities(camera) -> None:
     _check_range(camera.range_exposure_time_ms, camera.can_set_exposure)
     _check_range(camera.range_frame_rate_per_sec, camera.can_set_frame_rate)
     _check_range(camera.range_gain_db, camera.can_set_gain)
+
+
+def test_temperature_properties_follow_the_capability(camera) -> None:
+    rng = camera.range_temperature_setpoint_c
+    temperature = camera.temperature_c
+    assert temperature is None or isinstance(temperature, float)
+    if not camera.can_set_temperature:
+        assert rng is None
+        assert camera.temperature_setpoint_c is None
+        assert camera.is_temperature_reached is None
+        return
+    # Not _check_range: a setpoint range may well start below 0 degC.
+    assert isinstance(rng, tuple) and len(rng) == 2
+    lo, hi = rng
+    assert isinstance(lo, float) and isinstance(hi, float)
+    assert lo < hi
 
 
 def test_range_binning(camera) -> None:
@@ -77,6 +93,11 @@ def test_simulated_values(sim_camera) -> None:
     assert sim_camera.range_exposure_time_ms == (0.01, 1000.0)
     assert sim_camera.range_gain_db == (0.0, 24.0)
     assert sim_camera.range_binning == [1, 2, 4]
+    assert sim_camera.range_temperature_setpoint_c == (-20.0, 30.0)
+    assert sim_camera.can_set_temperature is True
+    assert sim_camera.temperature_c == pytest.approx(25.0)   # ambient, cooling off
+    assert sim_camera.temperature_setpoint_c is None
+    assert sim_camera.is_temperature_reached is None
     assert sim_camera.can_set_trigger is False
     assert sim_camera.model == "UC2-SIM"
     assert sim_camera.pixel_format == "Mono16"

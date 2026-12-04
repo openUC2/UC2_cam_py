@@ -39,6 +39,8 @@ def test_session_info_describes_the_recording(camera) -> None:
     assert settings["serial"] == camera.serial
     assert settings["binning"] == camera.binning
     assert settings["exposure_time_ms"] == camera.exposure_time_ms
+    assert "temperature_c" in settings and "temperature_setpoint_c" in settings
+    assert settings["temperature_setpoint_c"] == camera.temperature_setpoint_c
     assert "pixel_pitch_um" in settings
 
     img = camera.get_last_image()
