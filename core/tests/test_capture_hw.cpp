@@ -93,6 +93,37 @@ TEST_CASE("HikCamera fills the ring buffer from the first device", "[hardware]")
     hik::MvsCamera::finalizeSdk();
 }
 
+TEST_CASE("HikCamera notices the frames the camera drops while an image is held", "[hardware][gaps]")
+{
+    REQUIRE(hik::MvsCamera::initSdk());
+    if (hik::listDevices().empty())
+    {
+        hik::MvsCamera::finalizeSdk();
+        SKIP("no HikRobot/MVS camera connected");
+    }
+
+    {
+        hik::HikCamera cam("", "", -1);
+        hik::CameraBase::BufferConfig cfg;
+        cfg.slotCount     = 4;
+        cfg.policy        = hik::FullPolicy::Wait;
+        cfg.waitTimeoutMs = 3000;
+        cam.setBufferConfig(cfg);
+        REQUIRE(cam.start());
+        REQUIRE(waitFrames(cam, 2));
+        hik::CameraBase::Image held;
+        REQUIRE(cam.readLatest(held));
+        // The ring and the SDK's buffers are full long before this is over.
+        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        held = hik::CameraBase::Image();
+        const uint64_t before = cam.ring()->framesWritten();
+        REQUIRE(waitFrames(cam, before + 8));   // the frames after the gap
+        cam.stop();
+        CHECK(cam.framesLostAtDevice() > 0);
+    }
+    hik::MvsCamera::finalizeSdk();
+}
+
 TEST_CASE("HikCamera opens a camera by serial number", "[hardware]")
 {
     REQUIRE(hik::MvsCamera::initSdk());

@@ -88,11 +88,6 @@ std::vector<NodeEntry> scanNodes(const std::string& sysRoot = "/sys", const std:
 /// "USB3" for a sysfs speed of 5000 Mbit/s or more, "USB2" below, "" if unknown.
 std::string connectionTypeFromSpeed(const std::string& speedMbit);
 
-/// Frames the driver dropped between two dequeued frames with the sequence
-/// numbers @p last and @p next: next - last - 1, or 0 if next does not follow
-/// last (a restarted stream counts from 0 again).
-uint64_t framesDroppedBetween(uint32_t last, uint32_t next);
-
 /// One camera that can be opened: a capture node with at least one storable format.
 struct DeviceInfo
 {

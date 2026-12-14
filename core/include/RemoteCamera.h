@@ -123,6 +123,7 @@ public:
     /// As CameraBase::waitForImage(). Also returns false at once when the
     /// camera is closed or lost during the wait.
     bool waitForImage(CameraBase::Image& out, uint32_t timeoutMs, const CameraBase::Image* after = nullptr);
+    bool waitForImage(CameraBase::Image& out, uint32_t timeoutMs, const CameraBase::FrameMark& after);
     bool readSlot(uint32_t slot, CameraBase::Image& out);
 
     std::shared_ptr<RingBuffer> ring() const;
@@ -172,6 +173,8 @@ private:
     /// The current ring once no session call is in flight; null if the camera
     /// is lost or closing, or @p deadline passes first.
     std::shared_ptr<RingBuffer> settledRing(std::chrono::steady_clock::time_point deadline);
+    /// waitForImage(); @p after == nullptr: the next frame.
+    bool waitNewer(CameraBase::Image& out, uint32_t timeoutMs, const CameraBase::FrameMark* after);
     void receiveLoop();
     void handleEvent(ipc::Message& msg, int fd);
     /// Declare the camera lost (once): fail all waiting and future calls, log why.

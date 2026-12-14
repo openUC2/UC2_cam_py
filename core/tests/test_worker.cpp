@@ -271,7 +271,7 @@ TEST_CASE("a simulated camera runs in its own process", "[worker]")
     double cx = 0, cy = 0, wantX = 0, wantY = 0;
     testimg::spotCentroid(reinterpret_cast<const uint16_t*>(first.handle.data()), 400, 200, cx, cy);
     REQUIRE(cam->spotPositionFor(first.handle.sequence(), wantX, wantY));
-    if (first.handle.stillValid())   // 8 slots at 100 fps: valid for 80 ms
+    if (first.handle.stillValid())   // the camera waits for a held image (default policy), for 1 s at most
     {
         CHECK(cx == Catch::Approx(wantX).margin(0.5));
         CHECK(cy == Catch::Approx(wantY).margin(0.5));
@@ -451,6 +451,9 @@ TEST_CASE("waitForImage on a camera process: next, newer, and at once when none 
     CameraBase::Image newer;
     REQUIRE(cam->waitForImage(newer, 5000, &next));
     CHECK(newer.handle.sequence() > next.handle.sequence());
+    CameraBase::Image marked;
+    REQUIRE(cam->waitForImage(marked, 5000, CameraBase::FrameMark(newer)));   // the same with a mark
+    CHECK(marked.handle.sequence() > newer.handle.sequence());
 
     cam->stop();
     CameraBase::Image already;

@@ -17,6 +17,7 @@ from collections.abc import Callable
 import numpy as np
 
 from . import _hik
+from ._hik import FrameMark
 from ._logging import LoggerAdapter
 from .data import ImgData
 
@@ -123,7 +124,7 @@ class DebugWindow:
         source: Returns the newest image or None (``Camera.get_last_image``);
             used for the first image, so a stopped camera still shows its last one.
         wait: ``wait(newer_than, timeout_ms)`` blocks without the GIL until an
-            image newer than ``newer_than`` is in the ring and returns it; None
+            image newer than the one ``newer_than`` marks is in the ring and returns it; None
             after the timeout, or at once when none can come (camera stopped).
         title: Window title.
         log: Logger of the camera.
@@ -136,7 +137,7 @@ class DebugWindow:
     def __init__(
         self,
         source: Callable[[], ImgData | None],
-        wait: Callable[[ImgData | None, int], ImgData | None],
+        wait: Callable[[FrameMark | None, int], ImgData | None],
         title: str,
         log: LoggerAdapter,
     ) -> None:
@@ -195,7 +196,7 @@ class DebugWindow:
         return window
 
     def _loop(self, window: PreviewWindow) -> None:
-        last: ImgData | None = None
+        last: FrameMark | None = None   # a mark: a held image would hold the camera back
         while not self._stop.is_set():
             started = time.monotonic()
             # The first image is the newest one there is; after that the wait
@@ -205,7 +206,8 @@ class DebugWindow:
                 self._log.info("debug_window: window closed by the user - the camera keeps running")
                 return
             if image is not None:
-                last = image
+                last = image._mark()
+                image = None   # let go of its slot before the pause
                 self.frames_shown += 1
                 period = 1.0 / MAX_DRAW_RATE_HZ
             else:

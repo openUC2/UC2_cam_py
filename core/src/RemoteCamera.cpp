@@ -877,6 +877,20 @@ std::shared_ptr<RingBuffer> RemoteCamera::settledRing(std::chrono::steady_clock:
 
 bool RemoteCamera::waitForImage(CameraBase::Image& out, uint32_t timeoutMs, const CameraBase::Image* after)
 {
+    if (after == nullptr)
+    {
+        return waitNewer(out, timeoutMs, nullptr);
+    }
+    return waitForImage(out, timeoutMs, CameraBase::FrameMark(*after));
+}
+
+bool RemoteCamera::waitForImage(CameraBase::Image& out, uint32_t timeoutMs, const CameraBase::FrameMark& after)
+{
+    return waitNewer(out, timeoutMs, &after);
+}
+
+bool RemoteCamera::waitNewer(CameraBase::Image& out, uint32_t timeoutMs, const CameraBase::FrameMark* after)
+{
     using Clock = std::chrono::steady_clock;
     if (out.handle.held())
     {
@@ -896,9 +910,9 @@ bool RemoteCamera::waitForImage(CameraBase::Image& out, uint32_t timeoutMs, cons
     {
         afterSeq = static_cast<int64_t>(r->framesWritten()) - 1;
     }
-    else if (after->ring == r)
+    else if (after->ring.lock() == r)
     {
-        afterSeq = static_cast<int64_t>(after->handle.sequence());
+        afterSeq = static_cast<int64_t>(after->sequence);
     }
     for (;;)
     {

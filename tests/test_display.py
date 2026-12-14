@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import os
 import time
+import weakref
 
 import numpy as np
 import pytest
 
-from uc2_cam_py import ImgData
+from uc2_cam_py import ImgData, _preview
 from uc2_cam_py._preview import to_display
+from uc2_cam_py.camera import _wait_newer
 
 from conftest import hik_camera_connected, wait_for_frames
 
@@ -99,6 +101,42 @@ def test_the_backend_waits_for_new_frames(open_camera) -> None:
     started = time.monotonic()
     assert backend.wait_for_image(cam.get_last_image()._handle, 5000) is None   # stopped: at once
     assert time.monotonic() - started < 1.0
+
+
+def test_the_debug_window_lets_go_of_an_image_once_it_is_drawn(open_camera, monkeypatch) -> None:
+    """While its thread waits for the next image it holds none: under "wait" that would hold the camera back."""
+    drawn = []      # weak references to the images shown
+    held = []       # per wait: is the last one still alive?
+
+    class FakeWindow:
+        is_valid = True
+
+        def __init__(self, *_args, **_kwargs) -> None: ...
+
+        def show(self, image) -> bool:
+            if image is not None:
+                drawn.append(weakref.ref(image))
+            return True
+
+    monkeypatch.setattr(_preview, "PreviewWindow", FakeWindow)
+    monkeypatch.setattr(_preview, "display_available", lambda: True)
+    cam = open_camera()
+    cam.start()
+    wait_for_frames(cam, 1)
+
+    def wait(newer_than, timeout_ms):
+        held.append(drawn[-1]() is not None)
+        return _wait_newer(cam._backend, newer_than, timeout_ms)
+
+    window = _preview.DebugWindow(cam.get_last_image, wait, "test", cam._log)
+    try:
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end and len(held) < 5:
+            time.sleep(0.005)
+    finally:
+        window.close()
+    assert len(held) >= 5
+    assert not any(held)
 
 
 def test_debug_window_without_display_logs_an_error(open_camera, rec_logger, monkeypatch) -> None:

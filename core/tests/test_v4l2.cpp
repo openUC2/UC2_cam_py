@@ -1,6 +1,5 @@
 // Unit tests for the V4L2 layer (V4l2Device.h) that need no camera: pixel
-// format codes, the enumeration over a made-up sysfs and /dev tree, and the
-// counting of frames the driver dropped.
+// format codes and the enumeration over a made-up sysfs and /dev tree.
 #include <catch2/catch_test_macros.hpp>
 
 #include "CameraBase.h"
@@ -87,15 +86,6 @@ TEST_CASE("The connection type follows the USB speed in sysfs", "[v4l2]")
     CHECK(v4l2::connectionTypeFromSpeed("12") == "USB2");
     CHECK(v4l2::connectionTypeFromSpeed("").empty());
     CHECK(v4l2::connectionTypeFromSpeed("fast").empty());
-}
-
-TEST_CASE("Frames the driver dropped are the gaps between sequence numbers", "[v4l2]")
-{
-    CHECK(v4l2::framesDroppedBetween(4, 5) == 0);
-    CHECK(v4l2::framesDroppedBetween(4, 9) == 4);
-    CHECK(v4l2::framesDroppedBetween(9, 0) == 0);   // a restarted stream counts from 0
-    CHECK(v4l2::framesDroppedBetween(7, 7) == 0);
-    CHECK(v4l2::framesDroppedBetween(0, 0xFFFFFFFFu) == 0xFFFFFFFEu);
 }
 
 TEST_CASE("scanNodes reads sysfs and the stable links of /dev/v4l", "[v4l2]")

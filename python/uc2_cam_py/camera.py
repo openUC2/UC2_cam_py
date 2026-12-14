@@ -25,6 +25,7 @@ from types import TracebackType
 from typing import Any, ClassVar, Literal, Self
 
 from . import _callback, _logging, _preview, _resources, defaults
+from ._hik import FrameMark
 from .data import ImgData, ImgMetaData
 
 PathLike = str | os.PathLike[str]
@@ -42,7 +43,7 @@ CONNECTION_TYPES: tuple[str, ...] = ("USB3", "GigE", "USB2")
 BINNING_FACTORS: tuple[int, ...] = (1, 2, 4)
 
 #: What the camera does when the buffer is full, see :meth:`Camera.start`.
-FULL_POLICIES: tuple[str, ...] = ("overwrite", "wait")
+FULL_POLICIES: tuple[str, ...] = ("wait", "overwrite")
 
 #: Longest ``wait_timeout_ms`` of :meth:`Camera.start`. Stopping and restarting
 #: (``roi``, ``binning``) in a camera process must answer within 30 s, the
@@ -121,17 +122,17 @@ def _is_int(value: Any) -> bool:
 
 
 def _wait_newer(
-    backend: Any, newer_than: ImgData | None, timeout_ms: int, any_image: bool = False
+    backend: Any, newer_than: FrameMark | None, timeout_ms: int, any_image: bool = False
 ) -> ImgData | None:
-    """Wait without the GIL for an image newer than ``newer_than``.
+    """Wait without the GIL for an image newer than the one ``newer_than`` marks.
 
     ``newer_than=None`` means the next image completed after the call, or with
     ``any_image`` any image (also one that is already there). Shared by
-    :meth:`Camera.wait_for_image`, the image callback and the debug window.
-    Holds the backend, not the camera.
+    :meth:`Camera.wait_for_image`, the image callback and the debug window. They
+    keep a mark (``ImgData._mark()``), not the image: a held image would hold the
+    camera back under ``full_policy="wait"``. Holds the backend, not the camera.
     """
-    after = None if newer_than is None else newer_than._handle
-    handle = backend.wait_for_image(after, int(timeout_ms), bool(any_image))
+    handle = backend.wait_for_image(newer_than, int(timeout_ms), bool(any_image))
     return None if handle is None else ImgData._from_handle(handle)
 
 
@@ -840,7 +841,8 @@ class Camera:
                 raise TypeError(f"newer_than must be an ImgData or None, got {type(newer_than).__name__}")
             if newer_than._handle is None:
                 raise ValueError("newer_than must be an image read from the camera, not a constructed ImgData")
-        return _wait_newer(self._backend, newer_than, timeout_ms)
+        mark = None if newer_than is None else newer_than._mark()
+        return _wait_newer(self._backend, mark, timeout_ms)
 
     def set_image_callback(
         self, callback: Callable[[ImgData], Any] | None, max_rate_hz: float | None = None
@@ -854,7 +856,9 @@ class Camera:
         work over to your GUI thread or event loop from there (Qt signal,
         ``loop.call_soon_threadsafe``). The newest image wins: a callback that
         is slower than the camera gets the newest image each time, gaps show in
-        ``ImgData.sequence``; the camera never waits for it. The callback
+        ``ImgData.sequence``. Under ``start(full_policy="wait")``, the default,
+        the image stays protected until the callback returns: one that takes
+        longer than a round of the buffer holds the camera back. The callback
         survives ``stop()``/``start()`` and restarts; while the camera is
         stopped, its thread sleeps. ``close()`` removes it.
 
@@ -954,7 +958,7 @@ class Camera:
     def start(
         self,
         write_stats: bool = False,
-        full_policy: Literal["overwrite", "wait"] = "overwrite",
+        full_policy: Literal["wait", "overwrite"] = "wait",
         wait_timeout_ms: int = 1000,
     ) -> None:
         """Start acquiring images into the buffer (and to disk if enabled).
@@ -973,21 +977,25 @@ class Camera:
             full_policy: What the camera does when the buffer slot it would
                 write next still holds an image that is not done with:
 
-                - ``"overwrite"`` (default): never wait; the oldest image is
-                  overwritten. A disk writer that falls behind then loses
-                  images from the file, and an :class:`ImgData` you still hold
-                  can become invalid (:meth:`ImgData.is_valid`).
-                - ``"wait"``: wait until the disk writer has saved the image and
-                  no :class:`ImgData` holds that slot any more, for at most
-                  ``wait_timeout_ms``; after that it is overwritten anyway, with
-                  a WARNING in the log. Images are then lost at the camera (the
-                  device drops them while it waits), not from the file.
+                - ``"wait"`` (default): wait until the disk writer has saved the
+                  image and no :class:`ImgData` holds that slot any more, for at
+                  most ``wait_timeout_ms``; after that it is overwritten anyway,
+                  with a WARNING in the log. Images are then lost at the camera
+                  (the device drops them while it waits, logged as a WARNING),
+                  not from the file.
+                - ``"overwrite"``: never wait; the oldest image is overwritten. A
+                  disk writer that falls behind then loses images from the file,
+                  and an :class:`ImgData` you still hold can become invalid
+                  (:meth:`ImgData.is_valid`).
 
                 Under ``"wait"`` every :class:`ImgData` you keep holds the camera
-                back once it comes round to that slot again, also the ones held
-                by ``debug_window`` and the image callback. Keep images with
-                ``img.data.copy()``. Without ``store_image_data`` only the held
-                images are protected. ``stop()`` can take up to
+                back once it comes round to that slot again: one forgotten
+                ``img`` variable (e.g. in a notebook) costs ``wait_timeout_ms``
+                per round of the buffer. A view of it (``img.data``, a slice)
+                holds the slot, too. Keep images with ``img.data.copy()``, or
+                use ``"overwrite"``. The image callback holds
+                its image until it returns. Without ``store_image_data`` only the
+                held images are protected. ``stop()`` can take up to
                 ``wait_timeout_ms`` longer.
             wait_timeout_ms: Longest wait per image under ``"wait"``, from 1 to
                 10000 ms. Ignored under ``"overwrite"``.
@@ -996,8 +1004,8 @@ class Camera:
             RuntimeError: The camera is closed or could not be started.
             TypeError: ``write_stats`` is not a bool, ``full_policy`` not a
                 str or ``wait_timeout_ms`` not an int.
-            ValueError: ``full_policy`` is neither ``"overwrite"`` nor
-                ``"wait"``, or ``wait_timeout_ms`` is out of range.
+            ValueError: ``full_policy`` is neither ``"wait"`` nor
+                ``"overwrite"``, or ``wait_timeout_ms`` is out of range.
             MemoryError, OSError: See the buffer and disk checks.
         """
         self._require_open()

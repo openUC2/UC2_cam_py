@@ -531,11 +531,14 @@ void HikCamera::onImage(MV_FRAME_OUT* frame, void* user, bool /*autoFree*/)
     }
     const uint64_t n = (frame->stFrameInfo.nFrameLenEx != 0) ? frame->stFrameInfo.nFrameLenEx
                                                               : frame->stFrameInfo.nFrameLen;
-    static_cast<HikCamera*>(user)->deliverFrame(frame->pBufAddr, n);
+    HikCamera* self = static_cast<HikCamera*>(user);
+    self->m_gaps.note(frame->stFrameInfo.nFrameNum, monotonicNs());
+    self->deliverFrame(frame->pBufAddr, n);
 }
 
 bool HikCamera::doStartStream()
 {
+    m_gaps.reset();
     void* h = m_cam->handle();
     int ret = MV_CC_SetImageNodeNum(h, kSdkNodes);
     if (ret != MV_OK)
@@ -573,6 +576,7 @@ void HikCamera::doStopStream()
     }
     m_cam->stopGrabbing();
     MV_CC_RegisterImageCallBackEx2(m_cam->handle(), nullptr, nullptr, true);
+    m_gaps.logSummary();
 }
 
 void HikCamera::doClose()

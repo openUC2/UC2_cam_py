@@ -32,13 +32,13 @@ class ImgData:
     YUV 4:2:2 of a V4L2 camera: Y and U/V for YUYV) or 3 (RGB/BGR), dtype
     ``uint8`` or ``uint16``. ``data[..., 0]`` is the 2D view of
     a single channel, again without a copy. The view keeps the buffer memory
-    alive, also after the camera was closed. In the default overwrite mode the
-    camera may recycle the slot while you are still reading it - call
-    :meth:`is_valid` *after* processing to know whether what you read was
-    consistent. Under ``start(full_policy="wait")`` the camera waits instead,
-    for at most ``wait_timeout_ms``, while you hold the image (and so holds back
-    the acquisition). Use ``data.copy()`` to keep an image independently of the buffer,
-    and :meth:`to_rgba` for an 8-bit RGBA display image (scaled if wanted).
+    alive, also after the camera was closed. By default the camera does not
+    recycle the slot while you hold the image, for at most ``wait_timeout_ms``
+    (``start(full_policy="wait")``) - and so holds back the acquisition. Under
+    ``full_policy="overwrite"``, or after that time, it may recycle the slot
+    while you are still reading it: call :meth:`is_valid` *after* processing to
+    know whether what you read was consistent. Use ``data.copy()`` to keep an
+    image independently of the buffer, and :meth:`to_rgba` for an 8-bit RGBA display image (scaled if wanted).
 
     Timestamps are monotonic nanoseconds (``time.monotonic_ns()`` clock):
 
@@ -68,6 +68,10 @@ class ImgData:
         """
         return True if self._handle is None else bool(self._handle.still_valid())
 
+    def _mark(self) -> Any:
+        """Reference to this frame for ``wait_for_image`` that does not hold its slot."""
+        return self._handle.mark()
+
     def to_rgba(
         self,
         scale_width: int | None = None,
@@ -80,8 +84,8 @@ class ImgData:
 
         The conversion runs in C++ without the GIL (SSE4.1 on x86-64, NEON on
         aarch64). It reads the ring slot once and writes a new array; no other
-        copy is made. In the default overwrite mode, call :meth:`is_valid`
-        afterwards, as after any processing of ``data``.
+        copy is made. Call :meth:`is_valid` afterwards, as after any processing
+        of ``data``.
 
         Scaling is area averaging: each target pixel is the mean of the source
         area it covers, partly covered pixels by their share. This works for any

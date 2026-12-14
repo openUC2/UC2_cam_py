@@ -119,6 +119,23 @@ def test_write_stats_must_be_a_bool(recorder) -> None:
     assert not recorder.is_recording
 
 
+def test_wait_is_the_default_full_policy(recorder, rec_logger) -> None:
+    recorder.start()
+    wait_for_frames(recorder, 1)
+    img = recorder.get_last_image()
+    time.sleep(0.5)   # 8 slots at 100 fps: "overwrite" would recycle the slot after 80 ms
+    assert img.is_valid()
+    del img
+    recorder.stop()
+    assert rec_logger.has("INFO", "wait policy (1000 ms)")
+
+
+def test_the_log_names_the_overwrite_policy(recorder, rec_logger) -> None:
+    recorder.start(full_policy="overwrite")
+    recorder.stop()
+    assert rec_logger.has("INFO", "overwrite policy")
+
+
 # The counterpart under "overwrite" is test_images.py::test_overwritten_slot_is_reported_invalid.
 def test_under_wait_a_held_image_holds_the_camera_back(recorder) -> None:
     recorder.start(full_policy="wait", wait_timeout_ms=5000)

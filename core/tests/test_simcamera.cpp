@@ -318,6 +318,59 @@ TEST_CASE("an image of an older session counts as older than every frame of the 
     CHECK(img.handle.sequence() < old.handle.sequence());   // smaller, and still newer
 }
 
+TEST_CASE("waitForImage takes a mark as its reference, also one of an older session", "[camera][sim]")
+{
+    auto cam = makeSim();
+    REQUIRE(cam->start());
+    REQUIRE(waitFrames(*cam, 2));
+    CameraBase::Image any;
+    REQUIRE(cam->waitForImage(any, 2000, CameraBase::FrameMark()));   // of no image: every image is newer
+    const CameraBase::FrameMark mark(any);
+    const uint64_t seq = any.handle.sequence();
+    any = CameraBase::Image();   // let go of the slot: the mark is enough
+    CameraBase::Image newer;
+    REQUIRE(cam->waitForImage(newer, 2000, mark));
+    CHECK(newer.handle.sequence() > seq);
+
+    cam->stop();
+    CameraBase::Image last;
+    REQUIRE(cam->readLatest(last));
+    const CameraBase::FrameMark lastMark(last);
+    CameraBase::Image none;
+    Stopwatch sw;
+    CHECK_FALSE(cam->waitForImage(none, 10000, lastMark));   // stopped: nothing newer can come
+    CHECK(sw.ms() < 1000);
+
+    last  = CameraBase::Image();
+    newer = CameraBase::Image();
+    REQUIRE(cam->start());       // a new ring; nothing holds the old one any more
+    CHECK(lastMark.ring.expired());
+    REQUIRE(cam->waitForImage(none, 2000, lastMark));
+    CHECK(none.ring == cam->ring());
+}
+
+TEST_CASE("a camera waits by default when the ring is full; a mark does not hold it back", "[camera][sim][policy]")
+{
+    CHECK(CameraBase::BufferConfig().policy == hik::FullPolicy::Wait);
+    CHECK(hik::RingBuffer::Config().policy == hik::FullPolicy::Overwrite);   // a ring of its own does not
+
+    auto cam = makeSim(8);   // sets no policy; 8 slots at 100 fps: one round takes 80 ms
+    REQUIRE(cam->start());
+    REQUIRE(waitFrames(*cam, 1));
+    CameraBase::Image held;
+    REQUIRE(cam->readLatest(held));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    CHECK(held.handle.stillValid());
+    const uint64_t blockedAt = cam->ring()->framesWritten();
+    CHECK(blockedAt <= held.handle.sequence() + 8);
+
+    const CameraBase::FrameMark mark(held);
+    held = CameraBase::Image();
+    CHECK(waitFrames(*cam, blockedAt + 24, 2000));   // three more rounds, past the marked slot
+    CHECK(cam->ring()->waitTimeouts() == 0);
+    cam->stop();
+}
+
 TEST_CASE("readSlot returns frames by slot and rejects bad indices", "[camera][sim]")
 {
     auto cam = makeSim(4);

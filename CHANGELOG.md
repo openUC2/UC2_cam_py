@@ -4,6 +4,41 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (see "Versioning" in the README).
 
+## [Unreleased]
+
+### Changed
+
+- **`Camera.start()` waits by default when the ring buffer is full: `full_policy="wait"` instead
+  of `"overwrite"`.** This changes how existing programs behave:
+  - A disk that cannot keep up no longer loses images from the file. The camera is held back for
+    at most `wait_timeout_ms` (1 s) per image and drops images itself.
+  - **An `ImgData` the program keeps holds the camera back** once per round of the buffer, with a
+    WARNING: measured 100 -> 16 images/s with one held image and 16 slots. Keep images with
+    `img.data.copy()`.
+  - `start(full_policy="overwrite")` gives the old behaviour.
+  - Also the default of `_hik` `set_buffer_config()` and of `CameraBase::BufferConfig::policy` in
+    C++. A `RingBuffer` of its own still overwrites by default.
+  - The INFO line "Acquisition started" now names the policy in both cases.
+- `Examples/CharacterizePerformance.py` records with `full_policy="overwrite"`, so that a disk that
+  cannot keep up still shows as dropped images.
+
+### Added
+
+- **A HikRobot camera that drops images is logged**, as for V4L2: the first loss at once, then at
+  most every 5 s, the total at `stop()` (WARNING). The losses are gaps in the frame number of the
+  SDK (`nFrameNum`); not yet confirmed on a camera. C++: `HikCamera::framesLostAtDevice()`, and the
+  class `FrameGapLog`, which `V4l2Camera` uses, too.
+- `_hik.FrameMark` and `ImageHandle.mark()`: a reference to an image for `wait_for_image()` that
+  holds no slot. C++: `CameraBase::FrameMark`, taken by `waitForImage()`.
+
+### Fixed
+
+- **Under `full_policy="wait"` the image callback held the camera back for good.** Its thread kept
+  the image that was the newest when the callback was set, and the last one delivered. At 100
+  images/s a callback set after `start()` left 16 images/s, a removed one 12, one with
+  `max_rate_hz=2` 30. It now keeps a mark only and lets go of each image when the callback returns.
+  The debug window lets go of its image once it is drawn.
+
 ## [2.6.0] - 2026-12-04
 
 ### Added

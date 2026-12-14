@@ -1,7 +1,6 @@
 #ifndef UC2HIK_V4L2CAMERA_H
 #define UC2HIK_V4L2CAMERA_H
 
-#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -9,6 +8,7 @@
 #include <vector>
 
 #include "CameraBase.h"
+#include "FrameGapLog.h"
 #include "V4l2Device.h"
 
 namespace hik {
@@ -72,7 +72,7 @@ public:
     /// The path the camera was opened by (by-id name if there is one).
     const std::string& devicePath() const { return m_path; }
     /// Frames the device dropped since the last start (gaps in its sequence counter).
-    uint64_t framesLostAtDevice() const { return m_lost.load(); }
+    uint64_t framesLostAtDevice() const { return m_gaps.lost(); }
 
     bool canSetExposure() override;
     bool canSetGain() override      { return false; }
@@ -128,8 +128,6 @@ private:
     void startThreadLocked();
     void stopThreadLocked();
     bool applyFrameRateLocked(double fps);
-    void noteSequence(uint32_t sequence);
-    void logLostSummary();
 
     std::unique_ptr<v4l2::Device> m_dev;
     const std::string             m_path;
@@ -143,13 +141,7 @@ private:
     std::mutex  m_devMtx;   ///< serialises device calls, stream start/stop and the thread
     std::thread m_thread;
 
-    // Sequence gaps: written by the delivery thread, read after it was joined.
-    bool                  m_haveSeq = false;
-    uint32_t              m_lastSeq = 0;
-    std::atomic<uint64_t> m_lost{ 0 };
-    uint64_t              m_lostUnlogged = 0;
-    bool                  m_lostLogged = false;
-    int64_t               m_lastLostLogNs = 0;
+    FrameGapLog m_gaps{ "V4l2Camera" };   ///< frames the driver dropped
 };
 
 } // namespace hik

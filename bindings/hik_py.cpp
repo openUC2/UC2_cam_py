@@ -110,6 +110,8 @@ struct ImageRef
     hik::CameraBase::Image img;
 };
 
+using FrameMark = hik::CameraBase::FrameMark;
+
 py::dtype dtypeOf(uint8_t depth)
 {
     switch (static_cast<hik::PixelDepth>(depth))
@@ -318,17 +320,21 @@ py::object readImage(Cam& c, bool latest, uint32_t slot)
     return py::cast(std::move(ref));
 }
 
-/// Wait without the GIL for an image newer than @p after, see
+/// Wait without the GIL for an image newer than the one @p after marks, see
 /// CameraBase::waitForImage(). Without @p after: the next one, or with
 /// @p anyFrame any image (also one that is already there). The caller holds
 /// @p after, so the pointer stays valid while the GIL is released.
 template <typename Cam>
-py::object waitImage(Cam& c, const ImageRef* after, uint32_t timeoutMs, bool anyFrame)
+py::object waitImage(Cam& c, const FrameMark* after, uint32_t timeoutMs, bool anyFrame)
 {
     std::unique_ptr<ImageRef> ref(new ImageRef());
-    const hik::CameraBase::Image none{};   // of no session: older than every image
-    const hik::CameraBase::Image* prev = after != nullptr ? &after->img : (anyFrame ? &none : nullptr);
-    if (!noGil([&] { return c.waitForImage(ref->img, timeoutMs, prev); }))
+    const FrameMark none;   // of no session: older than every image
+    const bool ok = noGil([&] {
+        return after != nullptr || anyFrame
+                   ? c.waitForImage(ref->img, timeoutMs, after != nullptr ? *after : none)
+                   : c.waitForImage(ref->img, timeoutMs);
+    });
+    if (!ok)
     {
         return py::none();
     }
@@ -438,10 +444,10 @@ void bindCameraApi(py::class_<Cam, Holder>& cls)
                  c.setBufferConfig(cfg);
              },
              py::arg("slot_count"), py::arg("storage_path"), py::arg("comment"),
-             py::arg("write_stats") = false, py::arg("full_policy") = "overwrite",
+             py::arg("write_stats") = false, py::arg("full_policy") = "wait",
              py::arg("wait_timeout_ms") = 1000,
              "Buffer settings for the next start(); write_stats: time every frame write to disk; "
-             "full_policy 'overwrite' or 'wait' (wait up to wait_timeout_ms per frame).")
+             "full_policy 'wait' (up to wait_timeout_ms per frame) or 'overwrite'.")
         .def("start", &Cam::start, GilFree())
         .def("stop", &Cam::stop, GilFree())
         .def("close", &Cam::close, GilFree())
@@ -450,13 +456,13 @@ void bindCameraApi(py::class_<Cam, Holder>& cls)
         .def("read_latest", [](Cam& c) { return readImage(c, true, 0); },
             "ImageHandle | None: The newest complete frame, None if there is none yet.")
         .def("wait_for_image",
-             [](Cam& c, const ImageRef* after, uint32_t timeout_ms, bool any_frame) {
+             [](Cam& c, const FrameMark* after, uint32_t timeout_ms, bool any_frame) {
                  return waitImage(c, after, timeout_ms, any_frame); },
              py::arg("after").none(true), py::arg("timeout_ms"), py::arg("any_frame") = false,
-             "ImageHandle | None: Wait (without the GIL) for a frame newer than `after` (None: the\n"
-             "next one; with any_frame=True any frame) and return the newest. A restart is followed\n"
-             "into the new session. None after `timeout_ms`, or at once when none can come (not\n"
-             "started, stopped, closed, lost).")
+             "ImageHandle | None: Wait (without the GIL) for a frame newer than `after` (a FrameMark\n"
+             "or ImageHandle; None: the next one; with any_frame=True any frame) and return the\n"
+             "newest. A restart is followed into the new session. None after `timeout_ms`, or at once\n"
+             "when none can come (not started, stopped, closed, lost).")
         .def("read_slot", [](Cam& c, uint32_t slot) { return readImage(c, false, slot); },
             py::arg("slot"),
             "ImageHandle | None: Frame in ring slot `slot`, None if empty or out of range.")
@@ -691,6 +697,9 @@ PYBIND11_MODULE(_hik, m)
           "Queue a flush marker for _logging.flush(); never dropped, even when the queue is full.");
 
     // --- Images --------------------------------------------------------------
+    py::class_<FrameMark> frameMark(m, "FrameMark",
+        "Remembers which frame an ImageHandle held, for wait_for_image(). Holds no slot.");
+
     py::class_<ImageRef>(m, "ImageHandle",
         "One pinned ring-buffer slot. Its `array` is a zero-copy, read-only view;\n"
         "handle and array keep the ring memory alive (even after the camera closed).")
@@ -715,8 +724,12 @@ PYBIND11_MODULE(_hik, m)
                 return std::string(h.comment, strnlen(h.comment, sizeof(h.comment)));
             },
             "str: Comment of the session the frame belongs to (JSON with the camera settings).")
+        .def("mark", [](const ImageRef& r) { return FrameMark(r.img); },
+            "FrameMark: Reference to this frame for wait_for_image() that does not hold the slot.")
         .def("still_valid", [](const ImageRef& r) { return r.img.handle.stillValid(); },
             "bool: True if the producer has not recycled the slot since it was read.");
+    frameMark.def(py::init([](const ImageRef& r) { return FrameMark(r.img); }), py::arg("image"));
+    py::implicitly_convertible<ImageRef, FrameMark>();   // wait_for_image() takes both
 
     // --- Display conversion ---------------------------------------------------
     m.def("to_rgba", &toRgba, py::arg("src"), py::arg("layout"), py::arg("channel_map"),

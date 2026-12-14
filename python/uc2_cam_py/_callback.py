@@ -2,8 +2,13 @@
 
 ``Camera.set_image_callback`` runs one :class:`ImageDispatcher` per camera. Its
 thread waits without the GIL until the ring buffer holds a newer image, then
-calls the function with the GIL. C++ threads never call into Python, so a slow
-callback or a busy interpreter can never stall the camera.
+calls the function with the GIL. C++ threads never call into Python, so a busy
+interpreter cannot stall the camera.
+
+Under ``full_policy="wait"`` (the default of ``Camera.start``) a held image holds
+the camera back. So the thread lets go of every image as soon as the callback
+has returned, and remembers only a mark of it (``ImgData._mark()``) as the
+reference for the next one.
 
 The newest image wins: a callback that is slower than the camera gets the newest
 image each time, never a backlog. A callback gets the images completed after it
@@ -22,6 +27,7 @@ import traceback
 from collections.abc import Callable
 from typing import Any
 
+from ._hik import FrameMark
 from ._logging import LoggerAdapter
 from .data import ImgData
 
@@ -44,15 +50,16 @@ class ImageDispatcher:
 
     Args:
         wait: ``wait(newer_than, timeout_ms, any_image)`` blocks without the GIL
-            until an image newer than ``newer_than`` (None: the next one, with
-            ``any_image`` any one) is in the ring, and returns it; None after the
-            timeout, or at once when none can come (camera stopped, closed, lost).
+            until an image newer than the one ``newer_than`` marks (None: the next
+            one, with ``any_image`` any one) is in the ring, and returns it; None
+            after the timeout, or at once when none can come (camera stopped,
+            closed, lost).
         latest: Returns the newest image or None (``Camera.get_last_image``).
         is_running: True while the camera acquires images.
         log: Logger of the camera.
     """
 
-    def __init__(self, wait: Callable[[ImgData | None, int, bool], ImgData | None],
+    def __init__(self, wait: Callable[[FrameMark | None, int, bool], ImgData | None],
                  latest: Callable[[], ImgData | None],
                  is_running: Callable[[], bool], log: LoggerAdapter) -> None:
         self._wait = wait
@@ -66,7 +73,7 @@ class ImageDispatcher:
         self._cond = threading.Condition()
         self._callback: ImageCallback | None = None
         self._min_interval_s = 0.0
-        self._baseline: ImgData | None = None   # newest image when the callback was set
+        self._baseline: FrameMark | None = None   # newest image when the callback was set
         self._generation = 0      # counts set() calls
         self._closing = False
         self._errors = 0          # exceptions of the current callback
@@ -83,7 +90,9 @@ class ImageDispatcher:
 
         The new callback gets the images completed from now on.
         """
-        baseline = self._latest()   # outside the locks: the reference for "new"
+        latest = self._latest()   # outside the locks: the reference for "new"
+        baseline = None if latest is None else latest._mark()
+        del latest   # _call_lock may wait for a running call: do not hold the slot meanwhile
         with self._call_lock, self._cond:
             old = self._callback
             summary = self._error_summary()
@@ -146,7 +155,7 @@ class ImageDispatcher:
             self._log.error(f"image callback: the thread stopped after an error: {exc}")
 
     def _loop(self) -> None:
-        last: ImgData | None = None
+        last: FrameMark | None = None
         seen = -1   # generation that `last` belongs to
         while (generation := self._idle()) is not None:
             if generation != seen:   # a new callback: images from its set() on
@@ -159,7 +168,8 @@ class ImageDispatcher:
             with self._cond:
                 replaced = self._generation != seen
             if replaced:
-                continue   # set() came meanwhile: measure against its reference
+                image = None   # let go of its slot
+                continue       # set() came meanwhile: measure against its reference
             if image is None:
                 if time.monotonic() - started < WAIT_SLICE_MS / 2000.0:
                     # Gave up early: stopped, closed or lost. _idle() sees that at
@@ -168,8 +178,9 @@ class ImageDispatcher:
                         if not self._closing and self._is_running():
                             self._cond.wait(EARLY_RETURN_PAUSE_S)
                 continue
-            last = image
+            last = image._mark()
             generation = self._deliver(image)
+            image = None   # let go of its slot before any pause
             self._pace(started, generation)
 
     def _deliver(self, image: ImgData) -> int:

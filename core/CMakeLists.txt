@@ -215,6 +215,7 @@ set(_hik_core_sources
     src/UC2_RingBuff.cpp
     src/hikLog.cpp
     src/CameraBase.cpp
+    src/FrameGapLog.cpp
     src/SimCamera.cpp
     src/SimPattern.cpp
     src/CamIpc.cpp

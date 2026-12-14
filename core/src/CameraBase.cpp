@@ -355,7 +355,7 @@ bool CameraBase::startLocked()
          + lay.name + ", " + std::to_string(m_cfg.slotCount) + " slots"
          + (m_cfg.policy == FullPolicy::Wait
                 ? ", wait policy (" + std::to_string(m_cfg.waitTimeoutMs) + " ms)"
-                : std::string())
+                : std::string(", overwrite policy"))
          + (m_cfg.storagePath.empty() ? std::string(", not stored")
                                       : ", recording to " + ring->streamFilePath()));
     return true;
@@ -519,6 +519,20 @@ bool CameraBase::readLatest(Image& out)
 
 bool CameraBase::waitForImage(Image& out, uint32_t timeoutMs, const Image* after)
 {
+    if (after == nullptr)
+    {
+        return waitNewer(out, timeoutMs, nullptr);
+    }
+    return waitForImage(out, timeoutMs, FrameMark(*after));
+}
+
+bool CameraBase::waitForImage(Image& out, uint32_t timeoutMs, const FrameMark& after)
+{
+    return waitNewer(out, timeoutMs, &after);
+}
+
+bool CameraBase::waitNewer(Image& out, uint32_t timeoutMs, const FrameMark* after)
+{
     if (out.handle.held())
     {
         ERR("CameraBase::waitForImage: the output image already holds a frame");
@@ -536,9 +550,9 @@ bool CameraBase::waitForImage(Image& out, uint32_t timeoutMs, const Image* after
     {
         afterSeq = static_cast<int64_t>(r->framesWritten()) - 1;
     }
-    else if (after->ring == r)
+    else if (after->ring.lock() == r)
     {
-        afterSeq = static_cast<int64_t>(after->handle.sequence());
+        afterSeq = static_cast<int64_t>(after->sequence);
     }
     for (;;)
     {

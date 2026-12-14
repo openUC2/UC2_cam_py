@@ -253,11 +253,6 @@ std::string connectionTypeFromSpeed(const std::string& speedMbit)
     return mbit >= 5000.0 ? "USB3" : "USB2";
 }
 
-uint64_t framesDroppedBetween(uint32_t last, uint32_t next)
-{
-    return next > last ? static_cast<uint64_t>(next) - last - 1 : 0;
-}
-
 std::vector<NodeEntry> scanNodes(const std::string& sysRoot, const std::string& devRoot)
 {
     const std::string classDir = sysRoot + "/class/video4linux";

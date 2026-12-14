@@ -454,3 +454,63 @@ def test_the_example_shows_all_three_ways() -> None:
     assert out.count("2 waiting:") == 3
     assert out.count("3 callback:") == 3
     assert "returned None" in out
+
+
+# ----------------------------------- under the wait policy nothing internal holds a slot
+
+def runs_freely(cam: uc2_cam_py.Camera, logger) -> bool:
+    """40 more images (five rounds of the ring) without the camera having to wait for a slot.
+
+    At 100 fps they take 0.4 s. A slot that stays pinned costs ``wait_timeout_ms``
+    (1 s) per round and is logged.
+    """
+    start = cam.get_last_image().sequence
+    try:
+        wait_for_frames(cam, start + 41, timeout=1.5)
+    except TimeoutError:
+        return False
+    return not logger.has("WARNING", "unacknowledged")
+
+
+def test_under_wait_a_callback_set_while_running_does_not_hold_the_camera_back(sim, rec_logger) -> None:
+    sim.start(full_policy="wait")
+    wait_for_frames(sim, 2)
+    calls = []
+    sim.set_image_callback(lambda img: calls.append(img.sequence))   # the newest image is its reference
+    assert runs_freely(sim, rec_logger)
+    assert len(calls) > 10
+
+
+def test_under_wait_a_removed_callback_does_not_hold_the_camera_back(sim, rec_logger) -> None:
+    sim.start(full_policy="wait")
+    calls = []
+    sim.set_image_callback(lambda img: calls.append(img.sequence))
+    assert eventually(lambda: len(calls) >= 3)
+    sim.set_image_callback(None)
+    assert runs_freely(sim, rec_logger)
+
+
+def test_under_wait_max_rate_hz_does_not_hold_the_camera_back(sim, rec_logger) -> None:
+    calls = []
+    sim.set_image_callback(lambda img: calls.append(img.sequence), max_rate_hz=2)
+    sim.start(full_policy="wait")
+    assert eventually(lambda: len(calls) >= 1)
+    assert runs_freely(sim, rec_logger)   # the callback's image is let go before the pause
+
+
+def test_under_wait_a_running_callback_holds_only_its_own_image(sim) -> None:
+    """The image handed to the callback is protected until the callback returns."""
+    inside, done = threading.Event(), threading.Event()
+    valid = []
+
+    def slow(img: ImgData) -> None:
+        if not inside.is_set():
+            inside.set()
+            time.sleep(0.4)   # 8 slots at 100 fps: several rounds of the ring
+            valid.append(img.is_valid())
+            done.set()
+
+    sim.start(full_policy="wait", wait_timeout_ms=5000)
+    sim.set_image_callback(slow)
+    assert done.wait(5.0)
+    assert valid == [True]

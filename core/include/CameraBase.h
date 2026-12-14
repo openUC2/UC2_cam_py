@@ -136,7 +136,9 @@ public:
         std::string comment;          ///< free text for the session header (<= 8191 chars)
         bool        sharedMemory = false;  ///< ring in a sealed memfd, for a reader in another process
         bool        writeStats   = false;  ///< time every frame write to disk (RingBuffer::Config::writeStats)
-        FullPolicy  policy       = FullPolicy::Overwrite;  ///< full ring: overwrite or wait (RingBuffer::Config::policy)
+        /// Full ring: wait or overwrite (RingBuffer::Config::policy). A camera waits
+        /// by default, unlike a RingBuffer of its own: the recording is to be complete.
+        FullPolicy  policy       = FullPolicy::Wait;
         uint32_t    waitTimeoutMs = 1000;  ///< longest wait per frame in FullPolicy::Wait (RingBuffer::Config::waitTimeoutMs)
     };
 
@@ -147,6 +149,19 @@ public:
         std::shared_ptr<RingBuffer> ring;
         RingBuffer::ReadHandle      handle;
         UC2_SessionHeader           header;   ///< geometry of that ring
+    };
+
+    /// Remembers which frame an Image held without pinning its slot: unlike an
+    /// Image, a mark never holds the camera back (FullPolicy::Wait) and does not
+    /// keep the ring alive. Reference for waitForImage(); a mark of no image
+    /// (default) is older than every image.
+    struct FrameMark
+    {
+        std::weak_ptr<RingBuffer> ring;
+        uint64_t                  sequence = 0;
+
+        FrameMark() = default;
+        explicit FrameMark(const Image& img) : ring(img.ring), sequence(img.handle.sequence()) {}
     };
 
     virtual ~CameraBase();
@@ -267,6 +282,8 @@ public:
     /// @return false after @p timeoutMs, or at once when no newer image can come
     ///         any more: not started yet, stopped (also during the wait), closed.
     bool waitForImage(Image& out, uint32_t timeoutMs, const Image* after = nullptr);
+    /// The same with a mark as the reference, so the caller need not hold its image.
+    bool waitForImage(Image& out, uint32_t timeoutMs, const FrameMark& after);
     /// Pin whatever frame occupies ring slot @p slot of the current ring.
     /// false if there is no ring yet, the index is out of range or the slot
     /// holds no complete frame.
@@ -323,6 +340,8 @@ protected:
 private:
     bool startLocked();
     void stopLocked();
+    /// waitForImage(); @p after == nullptr: the next frame.
+    bool waitNewer(Image& out, uint32_t timeoutMs, const FrameMark* after);
     /// Run @p change, restarting the acquisition around it when it is running.
     template <typename F> bool changeGeometry(F change);
 

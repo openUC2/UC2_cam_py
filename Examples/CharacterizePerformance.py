@@ -133,7 +133,9 @@ def record(info: uc2_cam_py.CameraInfo, args: argparse.Namespace, folder: Path) 
             f"           buffer {args.buffer_size} slots, debug window {'on' if args.debug_window else 'off'}"
         )
 
-        cam.start(write_stats=True)
+        # Not the default "wait": a writer that falls behind is to show as dropped images
+        # here, instead of holding the camera back.
+        cam.start(write_stats=True, full_policy="overwrite")
         path = cam.recording_file
         if path is None:
             raise RuntimeError("the camera does not record to disk (see the log)")

@@ -201,7 +201,7 @@ temperature is the read-only `temperature_c`.
 | `set_image_callback(callback, max_rate_hz=None)` | callable `(ImgData) -> Any` or `None`; `float > 0` or `None` | `None` | *Addition.* Calls `callback(img)` for every new image, on a thread of its own; `None` removes it. One callback per camera. Details: [§7.10](#710-waiting-for-new-images-and-callbacks). |
 | `get_image(index)` | `int`, `0 ≤ index < buffer_size` | `ImgData` | The image in buffer slot `index`. `TypeError` for a non-int, `IndexError` if out of range, `LookupError` if the slot holds no completely recorded image. |
 | `get_image_info()` | – | `ImgMetaData \| None` | Metadata of the current or last recording **session** (the `UC2_SessionHeader`); `None` before the first `start()`. |
-| `start(write_stats=False, full_policy="overwrite", wait_timeout_ms=1000)` | `bool`; `"overwrite"` \| `"wait"`; `int`, 1 … 10000 | `None` | Start acquisition: allocates a new buffer for the current geometry and opens a new session (a new `.uc2rb` file if storing). Does nothing if already recording. Raises `RuntimeError` on failure, plus `MemoryError`/`OSError` from the resource checks. *Addition:* `write_stats=True` times every image written to disk; `full_policy="wait"` waits for the writer and for held images instead of overwriting, for at most `wait_timeout_ms` per image (both [§7.5](#75-recording)). `TypeError` for a wrong type, `ValueError` for an unknown policy or a timeout out of range. |
+| `start(write_stats=False, full_policy="wait", wait_timeout_ms=1000)` | `bool`; `"wait"` \| `"overwrite"`; `int`, 1 … 10000 | `None` | Start acquisition: allocates a new buffer for the current geometry and opens a new session (a new `.uc2rb` file if storing). Does nothing if already recording. Raises `RuntimeError` on failure, plus `MemoryError`/`OSError` from the resource checks. *Addition:* `write_stats=True` times every image written to disk; `full_policy="wait"` (default) waits for the writer and for held images, for at most `wait_timeout_ms` per image; `"overwrite"` never waits (both [§7.5](#75-recording)). `TypeError` for a wrong type, `ValueError` for an unknown policy or a timeout out of range. |
 | `stop()` | – | `None` | Stop acquisition. Recorded images stay readable until the next `start()`. |
 | `close()` | – | `None` | *Addition.* Stop and release the camera. Images already read stay valid. Afterwards `start()` raises `RuntimeError`. |
 | `with ... as cam` | – | – | *Addition.* `__enter__`/`__exit__`; `__exit__` calls `close()`. |
@@ -293,14 +293,17 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
   camera object is gone, so reading it can never crash.
 - **Read-only.** Writing into the view raises `ValueError`, because the slot also feeds the disk
   stream.
-- **Overwriting.** By default the buffer runs in *overwrite* mode: the camera never waits for
-  readers. A slot can therefore be overwritten while Python still reads it. To get a consistent
-  result:
-  - Process the image, then call `is_valid()`. `True` guarantees the data was consistent.
-  - If you need the image for longer, take `img.data.copy()`.
+- **Held images.** By default (`full_policy="wait"`, §7.5) the camera does not overwrite a slot
+  while an `ImgData` holds it, for at most `wait_timeout_ms`. The price: a held image **holds the
+  camera back** once it comes round to that slot again.
+  - Let go of images you are done with (`del img`, or assign the next one), and of views of them:
+    `img.data` and every slice of it hold the slot, too. One forgotten image, e.g. in a notebook, costs `wait_timeout_ms` per round of the buffer: a camera with 100
+    images/s and 16 slots drops to about 16 images/s, with a WARNING per round.
+  - If you need the image for longer, take `img.data.copy()` and let go of `img`.
   - Alternatively, use a `buffer_size` large enough for the processing time.
-  - Or start with `full_policy="wait"` (§7.5): the camera then waits, for at most
-    `wait_timeout_ms`, until no `ImgData` holds the slot, and so holds back the acquisition.
+- **Overwriting.** After `wait_timeout_ms`, or always with `full_policy="overwrite"`, a slot can be
+  overwritten while Python still reads it. To know whether a result is consistent, process the
+  image, then call `is_valid()`. `True` guarantees the data was consistent.
 
 ### 7.5 Recording
 - **Files.** Each session — and each switch-on of `store_image_data` during a session — is one
@@ -310,21 +313,28 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
   with a sequence > 0; its header is the session's, so the timestamps keep their time base.
 - **Writer.** A writer thread reads the images from the buffer and writes them with `writev()`.
   The camera thread never touches the file system.
-- **Dropped frames.** With the default `full_policy="overwrite"`: if the disk cannot keep up,
-  frames are dropped from the file (counted), never from the camera. With `"wait"` it is the
-  other way round (next point).
-- **Full policy** (*addition*, 2.4.0). `start(full_policy=..., wait_timeout_ms=1000)` sets
+- **Dropped frames.** With the default `full_policy="wait"`: if the disk cannot keep up, the
+  camera is held back and drops frames itself; the file gets every image that reached the buffer.
+  - Such a loss is **not a gap in `sequence`**, which counts the images in the buffer. It shows as a
+    jump in `time_before_ns`, and in the log as a WARNING "the camera dropped ..." (HikRobot and
+    V4L2; from the frame counter of the device: the first loss at once, then at most every 5 s,
+    the total at `stop()`).
+  - The simulated camera drops nothing; it delivers its images later.
+  - With `"overwrite"` it is the other way round: frames are dropped from the file (counted, a gap
+    in `sequence`), never from the camera.
+- **Full policy** (*addition*, 2.4.0; the default is `"wait"`, up to 2.6.0 it was
+  `"overwrite"`). `start(full_policy=..., wait_timeout_ms=1000)` sets
   what the camera does when the buffer slot it would write next still holds an image that is
   not done with:
 
   | `full_policy` | Behaviour |
   |---|---|
-  | `"overwrite"` (default) | Never wait; the oldest image is overwritten. A writer that falls behind drops images from the file, and a held `ImgData` can become invalid (`is_valid()`). |
-  | `"wait"` | Wait until the writer has saved the image and no `ImgData` holds the slot any more, for at most `wait_timeout_ms` (1 … 10000); then overwrite anyway, with a WARNING. While it waits, the device drops images instead, so the file loses none. |
+  | `"overwrite"` | Never wait; the oldest image is overwritten. A writer that falls behind drops images from the file, and a held `ImgData` can become invalid (`is_valid()`). |
+  | `"wait"` (default) | Wait until the writer has saved the image and no `ImgData` holds the slot any more, for at most `wait_timeout_ms` (1 … 10000); then overwrite anyway, with a WARNING. While it waits, the device drops images instead, so the file loses none. |
 
   Under `"wait"`, every `ImgData` that is kept holds the camera back once it comes round to that
-  slot again, also the images held by `debug_window` and the image callback. To keep images,
-  copy them (`img.data.copy()`). Without `store_image_data` only the held images are protected.
+  slot again (§7.4). The image callback holds its image until it returns, `debug_window` only
+  while it draws. To keep images, copy them (`img.data.copy()`). Without `store_image_data` only the held images are protected.
   `stop()` can take up to `wait_timeout_ms` longer. The upper limit of 10 s leaves room within
   the 30 s in which a camera process must answer a stop or a restart. The setting applies to
   every file of the acquisition, like `write_stats`. In a camera process of its own
@@ -473,8 +483,11 @@ while cam.is_recording:
   camera thread. Hand work over to your own thread from there: in Qt emit a signal (a queued
   connection), in asyncio use `loop.call_soon_threadsafe(...)`.
 - **The newest image wins.** A callback slower than the camera gets the newest image each time,
-  never a backlog; skipped images show as gaps in `ImgData.sequence`. The camera never waits for
-  the callback.
+  never a backlog; skipped images show as gaps in `ImgData.sequence`.
+- **A slow callback.** Under the default `full_policy="wait"` (§7.5) its image stays protected until
+  it returns, so a callback that takes longer than a round of the buffer holds the camera back. With
+  `"overwrite"` the camera never waits for the callback. Between two calls, also with
+  `max_rate_hz`, no image is held.
 - **`max_rate_hz`** limits the calls per second (e.g. 30 for a live view of a fast camera);
   `None`: as often as images come.
 - **Idle.** While the camera is stopped or no callback is set, the thread sleeps without a
@@ -510,8 +523,7 @@ matplotlib). It reads the ring slot once and writes a new, writable, C-contiguou
 `(H', W', 4)` - R, G, B and alpha 255. No other copy is made. The work runs in C++ without the GIL,
 with SSE4.1 on x86-64 and NEON on aarch64 (a scalar fallback gives bit-identical results). For a
 1920 x 1200 Mono16 image it takes about 0.8 ms in full size and 0.5 ms at half the width
-(x86-64, Ryzen 9 5900HX). In the default overwrite mode, check `is_valid()` afterwards, as after any
-processing of `data`.
+(x86-64, Ryzen 9 5900HX). Check `is_valid()` afterwards, as after any processing of `data` (§7.4).
 
 | Argument | Meaning |
 |---|---|
@@ -640,7 +652,7 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   driver's own start-of-exposure timestamp is not recorded (§11).
 - **Frames the camera drops.** The first frame after a start is often marked broken by the driver
   and is not stored (`frames_rejected`). If the host does not take the frames in time (e.g. under
-  `full_policy="wait"` with a held image), the camera's driver drops frames; that shows as a gap
+  the default `full_policy="wait"` with a held image), the camera's driver drops frames; that shows as a gap
   in its frame counter and is logged as a WARNING (the first at once, then at most every 5 s, the
   rest at `stop()`).
 - **Unplugged.** A camera that is unplugged ends the acquisition: an ERROR is logged, waits and
@@ -707,9 +719,11 @@ for path in exporter.list_raw_files():                 # the default recording f
 
 **Limits:**
 
-- Frames lost while recording show as gaps in `sequence`; `TheT` counts on without gaps.
-- A frame that was torn while it was written (only with the overwrite policy: the camera reused
-  its ring slot, so the pixels may mix two frames) is kept in the export and marked: `torn` =
+- Frames the disk writer lost (`full_policy="overwrite"`) show as gaps in `sequence`. Frames the
+  camera dropped while it was held back (`"wait"`, the default) do not: only the times jump (§7.5).
+  `TheT` counts on without gaps in both cases.
+- A frame that was torn while it was written (with `full_policy="overwrite"`, or after
+  `wait_timeout_ms`: the camera reused its ring slot, so the pixels may mix two frames) is kept in the export and marked: `torn` =
   `"true"` in its frame annotation and bit 4 (`1 << 4`) in `flags`. The export logs one WARNING
   with their number. Recordings made before 2.4.0 do not mark such frames.
 - A cut-off last frame (an interrupted recording, or one still being written) is left out with
@@ -757,7 +771,8 @@ camera first).
 - `separate_process` and `process_id` (one process per camera),
 - `wait_for_image()` and `set_image_callback()` (new images without polling, §7.10),
 - `start(write_stats=True)` and the write statistics in the sidecar (§7.5),
-- `start(full_policy="wait", wait_timeout_ms=...)`: wait instead of overwriting (§7.5),
+- `start(full_policy=..., wait_timeout_ms=...)`: wait (default) or overwrite when the buffer is
+  full (§7.5),
 - `store_image_data` as a setting, switchable while recording,
 - the settings JSON in the session comment (with `temperature_c` and `temperature_setpoint_c`
   since 2.6.0),
@@ -767,6 +782,8 @@ camera first).
 ## 11. Known limitations
 
 - **Trigger.** Only a placeholder; the camera always runs in free-run mode.
+- **Frames a HikRobot camera drops** (§7.5) are read from the frame number of the SDK
+  (`nFrameNum`). That it jumps by the dropped frames is not yet confirmed on a camera.
 - **Exposure timestamp.** The camera's device timestamp (start of exposure) is not recorded
   yet; `time_before_ns` is the arrival at the host. A V4L2 driver has such a timestamp too; it
   would need a field in the frame header.
@@ -795,4 +812,5 @@ camera first).
   - `SensorWidth`/`SensorHeight`,
   - the pixel-format switch,
   - serial selection,
+  - the frame number `nFrameNum` as the sign of dropped frames,
   - `DeviceTemperature` and its selector entry `Sensor`.

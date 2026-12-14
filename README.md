@@ -39,6 +39,7 @@ UC2_cam_py/
 │   │   ├── SimCamera.h       #     simulated camera (walking Gaussian spot)
 │   │   ├── V4l2Camera.h      #     V4L2 implementation (USB webcams, images raw)
 │   │   ├── V4l2Device.h      #     thin V4L2 wrapper (enumerate/formats/controls/mmap)
+│   │   ├── FrameGapLog.h     #     counts and logs the frames a device dropped
 │   │   ├── UC2_RingBuff.h    #     ring buffer + disk streamer (heap or shared memory)
 │   │   ├── RemoteCamera.h    #     a camera in its own process, seen from the application
 │   │   ├── CamWorker.h       #     the camera process (serves one camera)
@@ -274,12 +275,20 @@ with uc2_cam_py.create_camera(
         result = frame.mean()
         if img.is_valid():              # not overwritten meanwhile -> result is consistent
             print(img.sequence, img.time_ns, result)
+    img = frame = None                  # let go: a held image holds the camera back (see below)
     meta: ImgMetaData = cam.get_image_info()
     cam.store_image_data = False        # stop writing to disk; the acquisition goes on
     print(cam.recording_file, meta.width, meta.height)
     cam.store_image_data = True         # ... and on again: a new .uc2rb file, no restart
     cam.stop()
 ```
+
+**When the buffer is full, the camera waits** until the disk writer has saved the oldest image and
+your program no longer holds it, for at most 1 s per image. So no image is missing in the file,
+but an `img` (or a view of it, `img.data`) you forget about, e.g. in a notebook, slows the camera
+down, with a WARNING in the log. Keep images with `img.data.copy()`, or use `cam.start(full_policy="overwrite")`: the camera
+then never waits, and a slow disk loses images from the file
+([interface spec §7.5](Docs/UC2_cam_py_interface.md#75-recording)).
 
 Besides polling with `get_last_image()`, a program can wait for the next image -
 `cam.wait_for_image(timeout_s=1.0, newer_than=img)`, without the GIL - or have a function

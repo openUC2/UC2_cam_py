@@ -129,7 +129,14 @@ class ImageHandle:
     @property
     def comment(self) -> str:
         """Comment of the frame's session: JSON with the camera settings (``pixel_format``, ...)."""
+    def mark(self) -> FrameMark:
+        """Reference to this frame for `wait_for_image` that does not hold the slot."""
     def still_valid(self) -> bool: ...
+
+class FrameMark:
+    """Remembers which frame an ImageHandle held, for `wait_for_image`. Holds no slot."""
+
+    def __init__(self, image: ImageHandle) -> None: ...
 
 # --- Display conversion ----------------------------------------------------------
 
@@ -221,11 +228,11 @@ class _CameraApi:
         storage_path: str,
         comment: str,
         write_stats: bool = False,
-        full_policy: str = "overwrite",
+        full_policy: str = "wait",
         wait_timeout_ms: int = 1000,
     ) -> None:
         """Buffer settings for the next start(); write_stats: time every frame write to disk;
-        full_policy 'overwrite' or 'wait' (wait up to wait_timeout_ms per frame)."""
+        full_policy 'wait' (up to wait_timeout_ms per frame) or 'overwrite'."""
     def set_storage_path(self, path: str) -> bool:
         """Store to disk in `path` from now on ('' = off); while running without a restart."""
     def start(self) -> bool: ...
@@ -234,7 +241,7 @@ class _CameraApi:
 
     def read_latest(self) -> ImageHandle | None: ...
     def wait_for_image(
-        self, after: ImageHandle | None, timeout_ms: int, any_frame: bool = False
+        self, after: ImageHandle | FrameMark | None, timeout_ms: int, any_frame: bool = False
     ) -> ImageHandle | None:
         """Wait (without the GIL) for a frame newer than `after` (None: the next one; with
         `any_frame` any frame, also one that is already there).

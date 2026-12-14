@@ -116,7 +116,7 @@ def test_view_survives_close(open_camera) -> None:
 
 def test_overwritten_slot_is_reported_invalid(open_camera) -> None:
     cam = open_camera(buffer_size=2, frame_rate=200.0)
-    cam.start()
+    cam.start(full_policy="overwrite")       # under "wait" (the default) the held image would stay valid
     wait_for_frames(cam, 1)
     img = cam.get_last_image()
     wait_for_frames(cam, img.sequence + 4)   # two more laps of a 2-slot ring

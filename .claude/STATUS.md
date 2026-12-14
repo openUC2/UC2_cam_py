@@ -1,16 +1,21 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-12-04 · Branch `main` · HEAD `e9e8f4f` (Release 2.5.0, Tag `v2.5.0`).
-`VERSION` = 2.6.0, uncommittet: der oberste Eintrag (Sensortemperatur und Kühlung). Die Dateien
-unter `.claude/` stehen in `.gitignore`, daher `git add -f`.
+**Stand:** 2026-12-14 · Branch `main` · HEAD `0c5db71` (Version 2.6.0, Tag `v2.6.0`).
+Uncommittet sind die zwei obersten Einträge. Die Dateien unter `.claude/` stehen in
+`.gitignore`, daher `git add -f`.
 Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
-`v2.2.2` (`390c860`), `v2.4.0` (`9e46661`), `v2.5.0` (`e9e8f4f`); `v2.6.0` folgt dem Commit.
+`v2.2.2` (`390c860`), `v2.4.0` (`9e46661`), `v2.5.0` (`e9e8f4f`),
+`v2.6.0` (`0c5db71`).
 **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird nicht wieder vergeben.
-**Nächster Schritt:** 2.6.0 committen und taggen (Nutzer). Danach B2 des V4L2-Plans, die
-Regler-API (openPoints.md, „V4L2-Vendor …, Teil B2“), jetzt mit IPC-Protokoll 6 und Version
-2.7.0; sie wartet auf die ausdrückliche Freigabe.
+**Vor dem nächsten Release zu entscheiden:** Der neue Standard `wait` ist nach der README-Regel ein
+MAJOR-Schritt (3.0.0). Im CHANGELOG steht er unter `[Unreleased]`, `VERSION` ist noch 2.6.0.
+**Nächster Schritt:** B2 des V4L2-Plans, die Regler-API, mit IPC-Protokoll 6 und Version 2.7.0.
+Der Plan steht in openPoints.md („V4L2-Vendor …, Teil B2“) und wartet auf die ausdrückliche
+Freigabe.
 **Alle offenen Punkte** stehen mit Datum und Dringlichkeit in [openPoints.md](openPoints.md).
-**Letzte Arbeitsschritte:** Sensortemperatur und Kühlung (`temperature_c`,
+**Letzte Arbeitsschritte:** `full_policy="wait"` ist der Standard, der Bild-Callback hält keine Slots
+mehr fest, HikRobot loggt verworfene Bilder (noch ohne neue Version). Davor B2-Plan nach openPoints.md
+übernommen (nur Doku). Davor Sensortemperatur und Kühlung (`temperature_c`,
 `temperature_setpoint_c`, simulierter TEC, HikRobot nur Messwert), IPC-Protokoll 5, Version 2.6.0.
 Davor Vendor „V4L2“ (USB-Webcams, B1) mit YUV in `to_rgba`, Version 2.5.0. Davor Release 2.4.0. Davor `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
 durch alle Schichten, dazu das Wait-Gate eines Shared-Memory-Rings, das jetzt auch über
@@ -38,9 +43,70 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ## Umgesetzte Pläne (neueste zuerst)
 
-### Sensortemperatur und Kühlung (TEC): `temperature_c`, `temperature_setpoint_c`, `can_set_temperature`, `is_temperature_reached` — Version 2.6.0 — 2026-12-04
+### Ringpuffer voll: `wait` ist der Standard, Callback hält keine Slots mehr, Verlustwarnung für HikRobot — 2026-12-14
 
 **Implementiert:** ja · **Committet:** nein
+
+- **Plan:** `~/.claude/plans/dynamic-sauteeing-mist-of-3c1e65c1-c569-4e1e-ba75-82adf374a3c1.md`,
+  freigegeben am 2026-12-14.
+- **Entscheidungen des Nutzers:** `wait` statt `overwrite` als Standard; die Verlustwarnung für
+  HikRobot kommt mit.
+- **Standardwert:**
+  - `Camera.start()`, `_hik.set_buffer_config()` und `CameraBase::BufferConfig::policy`. Timeout
+    weiter 1000 ms, IPC-Protokoll weiter 5.
+  - `RingBuffer::Config::policy` bleibt `Overwrite` (allgemeiner Ring ohne Kamera).
+  - Die INFO-Zeile „Acquisition started“ nennt jetzt beide Policies.
+  - `CharacterizePerformance.py` nimmt ausdrücklich `overwrite`, sonst wäre `dropped` immer 0.
+- **Behobener Fehler, unter `wait` bisher unbemerkt:** Der Callback-Thread hielt das Referenzbild und
+  das zuletzt gelieferte Bild fest. Gemessen (Simulated, 100 Bilder/s, 16 Slots), vorher → nachher:
+  - Callback nach `start()` gesetzt: 16 → 100;
+  - gesetzt und wieder entfernt: 12 → 100;
+  - `max_rate_hz=2`: 30 → 100.
+- **Lösung:** `CameraBase::FrameMark` (`weak_ptr` auf den Ring und Sequenz) als Referenz für
+  `waitForImage()`, in Python `ImageHandle.mark()` / `ImgData._mark()`. Callback und Debug-Fenster
+  merken sich nur die Marke und geben das Bild sofort frei.
+- **Bleibt so:** Ein Bild, das der Anwender hält, bremst die Kamera (100 → 16 Bilder/s, WARNING je
+  Runde). Auch `img.data` und Ausschnitte davon halten den Slot. Steht in README, Spec §7.4 und im
+  Docstring von `start()`.
+- **Verluste unter `wait`:** Sie entstehen in der Kamera. `dropped` bleibt 0, und `sequence` hat
+  keine Lücke.
+  - Neue Klasse `FrameGapLog` aus der Logik von `V4l2Camera`, Meldungen unverändert.
+  - `HikCamera` meldet ihr `nFrameNum`; `framesLostAtDevice()` wie bei V4L2.
+- **Tests:**
+  - C++: `test_framegaplog.cpp`; in `test_simcamera.cpp` Marke und Standard; `test_worker.cpp`;
+    `[hardware][gaps]` für HikRobot.
+  - Python: `test_session.py` (Standard, Log), `test_wait_and_callback.py` (vier Tests unter `wait`),
+    `test_display.py` (Fenster gibt das Bild frei).
+  - Gegenprobe: Die Callback-Tests zur Bremse scheitern am alten Code, der Fenster-Test ohne die
+    Freigabe. `test_overwritten_slot_is_reported_invalid` setzt jetzt ausdrücklich `overwrite`.
+- **Geprüft** (x86, Fedora, USB-Webcam als V4L2-Gerät):
+  - `uv run all_tests`: C++ 197/197 (davon die HikRobot-Tests übersprungen), Python 512 bestanden,
+    50 übersprungen. Die V4L2-Hardwaretests liefen mit, auch die Verlustwarnung unter `wait`.
+  - `uv run py_versions` (3.12–3.15): @@PYV@@
+  - `build/core` 190/190, `build/core-nomvs` 175/175, `ctest --preset asan` 197/197,
+    `ctest --preset tsan -R "shm|ring|worker|ait|camera|Gap"` 60/60.
+  - Keine Compiler-Warnungen; `uvx ruff check python tests Examples tools` sauber.
+- **Nicht geprüft:** HikRobot-Hardware. Ob `nFrameNum` bei Verlusten springt, steht in openPoints.md
+  („HikRobot: Verlustwarnung …“, Mittel).
+- **Befehle für den Nutzer:** `git add -u`, dazu die neuen Dateien `core/include/FrameGapLog.h`,
+  `core/src/FrameGapLog.cpp` und `core/tests/test_framegaplog.cpp`. `External/daheng/` gehört nicht
+  dazu.
+
+### B2-Plan (V4L2-Regler-API) nach openPoints.md übernommen — 2026-12-14
+
+**Implementiert:** ja (nur Doku, B2 selbst ist nicht umgesetzt) · **Committet:** nein
+
+- **Plan:** `~/.claude/plans/merry-leaping-wadler-of-6737abd5-0089-4809-8616-7dee8c7cd8c4.md`,
+  freigegeben am 2026-12-14.
+- Der Eintrag „V4L2-Vendor …, Teil B2“ in [openPoints.md](openPoints.md) enthält jetzt den ganzen
+  Plan auf Stand 2.6.0 statt eines Verweises auf eine Plandatei außerhalb des Projekts.
+- Beim Abgleich mit dem Code gefunden: Dem C++-Kern fehlt die Aufzählung aller Regler
+  (`V4L2_CTRL_FLAG_NEXT_CTRL`). Drei Fragen sind vor der Umsetzung zu klären; sie stehen dort.
+- Kopf dieser Datei und der Eintrag zu 2.6.0 auf „committet“ berichtigt.
+
+### Sensortemperatur und Kühlung (TEC): `temperature_c`, `temperature_setpoint_c`, `can_set_temperature`, `is_temperature_reached` — Version 2.6.0 — 2026-12-04
+
+**Implementiert:** ja · **Committet:** ja (`0c5db71`, Tag `v2.6.0`)
 
 - **Plan:** `~/.claude/plans/shimmying-spinning-rossum-of-a65f69e5-82e7-4328-b578-7bdb8de45b28.md`,
   freigegeben am 2026-12-04.

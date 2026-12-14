@@ -23,6 +23,7 @@ set(HIK_TEST_SOURCES
     test_imagewindow.cpp
     test_log.cpp
     test_camera_helpers.cpp
+    test_framegaplog.cpp
     test_simcamera.cpp
     test_ringbuffer.cpp
     test_ringbuffer_stream.cpp

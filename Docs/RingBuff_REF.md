@@ -144,6 +144,10 @@ Bei `CameraBase` kommen Policy und Timeout aus `BufferConfig::policy` / `waitTim
 aus `Camera.start(full_policy=..., wait_timeout_ms=...)`. Über die IPC reisen sie in
 `SetBufferConfig` (Protokoll 4).
 
+**Die Standardwerte sind verschieden:** Eine Kamera wartet (`BufferConfig::policy = Wait`, in Python
+`"wait"`; bis 2.6.0 `Overwrite`). Ein eigener `RingBuffer` überschreibt weiterhin
+(`Config::policy = Overwrite`).
+
 ### `enum class WaitScope : uint8_t` — [L94](../core/include/UC2_RingBuff.h#L94)
 
 Legt fest, wann `waitForFrame()` vor dem Timeout aufgibt (seit 2.2.0).
@@ -424,7 +428,7 @@ Kamera bekannt ist.
 | `storagePath` | `std::string` | leer | Verzeichnis für die Container-Datei; leer = nur im Speicher, bis `startStreaming()` ein Verzeichnis setzt |
 | `slotCount` | `uint32_t` | 16 | Anzahl Bilder im Ring (2 … 65536) |
 | `comment` | `std::string` | leer | Freitext im Session-Header |
-| `policy` | `FullPolicy` | `Overwrite` | Verhalten bei vollem Ring |
+| `policy` | `FullPolicy` | `Overwrite` | Verhalten bei vollem Ring. Kameras setzen `Wait` (`CameraBase::BufferConfig`) |
 | `waitTimeoutMs` | `uint32_t` | 1000 | Timeout im Wait-Modus, danach wird überschrieben |
 | `sharedMemory` | `bool` | `false` | Region in einem versiegelten memfd, den ein anderer Prozess mit `attach()` abbilden kann (nur Linux) |
 | `writeStats` | `bool` | `false` | Der Disk-Streamer misst jedes `writev()` und das abschließende `fsync()`/`close()`; die Sidecar bekommt beim Schließen den Block `writeStats` (§8). Seit 2.2.1 |

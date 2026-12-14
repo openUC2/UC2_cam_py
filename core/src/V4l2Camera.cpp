@@ -23,7 +23,6 @@ namespace {
 /// Stream buffers: at 60 images/s about 60 ms the host may fall behind (e.g.
 /// under the wait policy) before the driver drops frames.
 const uint32_t kBuffers = 4;
-const int64_t  kLostLogIntervalNs = 5000000000ll;
 
 std::string realPath(const std::string& path)
 {
@@ -574,9 +573,7 @@ bool V4l2Camera::doStartStream()
 {
     std::lock_guard<std::mutex> lk(m_devMtx);
     stopThreadLocked();   // one that ended by itself after the device was lost
-    m_lost.store(0);
-    m_lostUnlogged = 0;
-    m_lostLogged   = false;
+    m_gaps.reset();
     std::string err;
     if (!m_dev->isOpen())
     {
@@ -597,7 +594,7 @@ void V4l2Camera::doStopStream()
     std::lock_guard<std::mutex> lk(m_devMtx);
     stopThreadLocked();
     m_dev->stopStreaming();
-    logLostSummary();
+    m_gaps.logSummary();
 }
 
 void V4l2Camera::doClose()
@@ -614,8 +611,8 @@ void V4l2Camera::startThreadLocked()
     {
         // drain an old stop request
     }
-    m_haveSeq = false;   // the driver counts from 0 again after STREAMON
-    m_thread  = std::thread(&V4l2Camera::run, this);
+    m_gaps.restartSequence();   // the driver counts from 0 again after STREAMON
+    m_thread = std::thread(&V4l2Camera::run, this);
 }
 
 void V4l2Camera::stopThreadLocked()
@@ -648,7 +645,7 @@ void V4l2Camera::run()
             reportDeviceLost(err);
             return;
         }
-        noteSequence(f.sequence);
+        m_gaps.note(f.sequence, monotonicNs());
         if ((f.flags & V4L2_BUF_FLAG_ERROR) != 0 || f.bytesUsed < m_frameBytes)
         {
             countRejected();   // broken or short (typically the first frame after the start)
@@ -663,47 +660,6 @@ void V4l2Camera::run()
             return;
         }
     }
-}
-
-void V4l2Camera::noteSequence(uint32_t sequence)
-{
-    const uint64_t gap = m_haveSeq ? v4l2::framesDroppedBetween(m_lastSeq, sequence) : 0;
-    if (gap != 0)
-    {
-        m_lost.fetch_add(gap);
-        m_lostUnlogged += gap;
-        const int64_t now = monotonicNs();
-        if (!m_lostLogged)
-        {
-            WARN("V4l2Camera: the camera dropped " + std::to_string(gap) + " frame(s) before frame "
-                 + std::to_string(sequence) + ": the host did not take them in time (wait policy, a held "
-                 "image, a busy system); further losses are summarised every 5 s");
-            m_lostLogged    = true;
-            m_lostUnlogged  = 0;
-            m_lastLostLogNs = now;
-        }
-        else if (now - m_lastLostLogNs >= kLostLogIntervalNs)
-        {
-            WARN("V4l2Camera: the camera dropped " + std::to_string(m_lostUnlogged) + " more frame(s) ("
-                 + std::to_string(m_lost.load()) + " since the start)");
-            m_lostUnlogged  = 0;
-            m_lastLostLogNs = now;
-        }
-    }
-    m_lastSeq = sequence;
-    m_haveSeq = true;
-}
-
-void V4l2Camera::logLostSummary()
-{
-    const uint64_t lost = m_lost.load();
-    if (lost != 0)
-    {
-        WARN("V4l2Camera: the camera dropped " + std::to_string(lost) + " frame(s) in this acquisition"
-             + (m_lostUnlogged != 0 ? " (" + std::to_string(m_lostUnlogged) + " since the last report)"
-                                    : std::string()));
-    }
-    m_lostUnlogged = 0;
 }
 
 } // namespace hik

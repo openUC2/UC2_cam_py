@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "CameraBase.h"
+#include "FrameGapLog.h"
 #include "MvsCamera.h"
 
 namespace hik {
@@ -69,6 +70,10 @@ public:
     /// keep the CameraBase defaults (see .claude/openPoints.md, "HikRobot-TEC").
     bool getTemperatureC(double& celsius) override;
 
+    /// Frames the camera or the SDK dropped since the last start: gaps in the
+    /// SDK's frame number (nFrameNum). They are logged as well.
+    uint64_t framesLostAtDevice() const { return m_gaps.lost(); }
+
 protected:
     bool doSetBinning(uint32_t factor) override;
     bool doSetRoi(const SensorRoi& roi) override;
@@ -95,6 +100,7 @@ private:
     std::unique_ptr<MvsCamera> m_cam;
     bool                       m_canBinning = false;   ///< evaluated while stopped (nodes are RO while grabbing)
     bool                       m_canRoi     = false;
+    FrameGapLog                m_gaps{ "HikCamera" };
 };
 
 } // namespace hik

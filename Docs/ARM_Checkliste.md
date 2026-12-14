@@ -409,8 +409,9 @@ EOF
       oder das Kabel kann kein USB3.
     - `lsusb` zeigt sie, aber das Gerät gehört `root:root` mit `crw-rw-r--` (Prüfbefehl oben):
       Die udev-Regel fehlt. `set_usb_priority.sh` ausführen und die Kamera neu einstecken.
-  - `dropped > 0` heißt, der Datenträger kommt nicht mit. Bildrate, Auflösung und Datenträger
-    notieren.
+  - WARNING `HikCamera: the camera dropped N frame(s) …` heißt, der Datenträger kommt nicht mit.
+    Seit `full_policy="wait"` Standard ist, wartet die Kamera auf den Writer und verwirft die Bilder
+    selbst; `dropped` in der Log-Zeile bleibt dabei 0. Bildrate, Auflösung und Datenträger notieren.
   - Bricht die Kamera ab oder fehlen Bilder in der Live-Ansicht: Prüfen, ob die USB-Skripte oben
     gelaufen sind, und `lost_packets` im Log ansehen (README, „What's the info in
     lost_packets?“).
@@ -489,8 +490,9 @@ bestimmt die SSD das Tempo.
   - **Langer Lauf, SSD:** Sobald der Page-Cache voll ist, steigt `write per image` auf einige ms
     (Datenrate der SSD). Das bleibt unter dem Bildabstand von etwa 25–30 ms, `dropped` ist 0.
   - **SD-Karte als Ziel eines langen Laufs:** erwartet `dropped > 0`, denn eine SD-Karte schreibt
-    langsamer, als die Kamera liefert (etwa 70–90 MiB/s). Das ist kein Fehler, sondern der Grund,
-    warum §9 auf eine SSD aufnimmt. Am Pi beobachtet (2026-11-29, 3000 Bilder):
+    langsamer, als die Kamera liefert (etwa 70–90 MiB/s). Das Skript nimmt dafür ausdrücklich
+    `full_policy="overwrite"`. Das ist kein Fehler, sondern der Grund, warum §9 auf eine SSD
+    aufnimmt. Am Pi beobachtet (2026-11-29, 3000 Bilder):
     - **Ablauf:** Die ersten paar hundert Bilder fängt der Page-Cache ab. Danach bremst der Kernel
       den Schreiber auf das Tempo der Karte, und der Ring (20 Slots, etwa 0,7 s) läuft über.
     - **Log:** Der erste verlorene Frame kommt sofort als `FileStreamSink: the writer is falling
@@ -580,8 +582,9 @@ build/debug/core/tests/hikcam_core_tests "[v4l2]"   # die C++-Tests der Webcam (
       print(cam.recording_file)"
   ```
 
-  Eine SD-Karte schafft 250 MB/s nicht; dann fehlen Bilder in der Datei (WARNING „lost“) oder die
-  Kamera verwirft welche (WARNING „the camera dropped“). Mit SSD oder `frame_rate=30` vergleichen.
+  Eine SD-Karte schafft 250 MB/s nicht; dann verwirft die Kamera Bilder (WARNING „the camera
+  dropped“), oder mit `full_policy="overwrite"` fehlen sie in der Datei (WARNING „lost“). Mit SSD
+  oder `frame_rate=30` vergleichen.
 
 ## 13. Ergebnis
 
