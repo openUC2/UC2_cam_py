@@ -23,11 +23,12 @@ in your program.
 
 - **Daheng cameras:** `create_camera(vendor="Daheng")`, through the same interface as HikRobot.
   They also appear in `list_cameras()` and `uv run main`.
-  - Tested with the MER2-502-79U3M POL (USB3) on x86; on ARM only for function, under emulation. Not
-    tested: GigE and colour cameras, frame rates on ARM. On a Raspberry Pi 5 the SDK needs the kernel with 4 KB pages (README, "Daheng cameras
-    are not found").
+  - Tested on x86 with two USB3 cameras, the MER2-502-79U3M POL (polarization) and the MER2-1220-32U3M
+    (mono, 12 MP); on ARM only for function, under emulation. Not tested: GigE and colour cameras,
+    frame rates on ARM. On a Raspberry Pi 5 the SDK needs the kernel with 4 KB pages (README, "Daheng
+    cameras are not found").
   - Options: `pixel_format="Mono8"|"Mono10"` (colour cameras: Bayer), `polarization` and
-    `link_throughput_mb_per_s=35...400`. The camera leaves the factory limited to 300 MB/s
+    `link_throughput_mb_per_s=35...400`. The MER2-502-79U3M POL leaves the factory limited to 300 MB/s
     (59.8 images/s); with 395 it delivers 78.8 images/s without losses. At 400 it loses an image
     about every 14 s.
   - The vendor's Galaxy SDK is not part of this repository: put the package into `External/daheng/`

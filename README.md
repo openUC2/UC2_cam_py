@@ -850,6 +850,7 @@ The requested rate can't exceed what **exposure time + sensor readout + ROI + in
 |---|---|---|---|
 | HikRobot MV-CA023-10UM (mono, 1920 × 1200) | USB3 | `"HikRobot"` | PC, Raspberry Pi 5 (1) |
 | Daheng MER2-502-79U3M POL (polarization, 2448 × 2048) | USB3 | `"Daheng"` | PC |
+| Daheng MER2-1220-32U3M (mono, 4024 × 3036) | USB3 | `"Daheng"` | PC |
 | "USB Camera3" (`0bda:5858`), YUYV 1920 × 1080 at 60 images/s | USB3 | `"V4L2"` | PC |
 | SunplusIT "HD Webcam" (`04f2:b71a`, built into a laptop), colour and infrared | USB2 | `"V4L2"` | PC |
 

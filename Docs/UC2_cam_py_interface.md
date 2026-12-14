@@ -643,7 +643,9 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
 - **Firmware nodes and units:** `ExposureTime` in µs, converted to ms; `Gain` in dB;
   `AcquisitionFrameRate` / `AcquisitionFrameRateMode`; `BinningHorizontal`/`BinningVertical`;
   `Width`/`Height`/`OffsetX`/`OffsetY` in binned pixels; `SensorWidth`/`SensorHeight`;
-  `DeviceTemperature` in °C for `temperature_c` (no cooling).
+  `DeviceTemperature` in °C for `temperature_c` (no cooling). Not every camera has all of them: the
+  tested MER2-1220-32U3M (firmware of 2019) has neither binning nor a temperature, so
+  `can_set_binning` is `False` and `temperature_c` is `None`.
 - **Frame rate.** `frame_rate_per_sec` reads the rate the camera reaches
   (`CurrentAcquisitionFrameRate`). The upper end of `range_frame_rate_per_sec` is the highest rate
   possible with the present exposure, ROI and data rate, not the 10 000 fps of the camera's node.
@@ -653,7 +655,8 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   webcam (below). Plugged in again, it can be opened with a new `create_camera()`.
 - **Pixel formats:** as for HikRobot; packed formats are switched to the unpacked equivalent.
 - **Model table.** `uc2_cam_py.daheng.MODELS` holds the pixel pitch of the MER2-502-79U3M POL
-  (3.45 µm, data sheet).
+  (3.45 µm) and the MER2-1220-32U3M (1.85 µm), both from the data sheets. It is `None` for other
+  models.
 
 ### Simulated (`SimulatedCamera`)
 - **Purpose.** A camera without hardware, for tests and development, running through the same
@@ -848,8 +851,8 @@ camera first).
 ## 11. Known limitations
 
 - **Daheng.**
-  - Tested with one camera, the MER2-502-79U3M POL, on x86-64. GigE cameras, colour cameras and
-    the Raspberry Pi are untested. The cable was pulled during a live view, not during a
+  - Tested with two USB3 cameras, the MER2-502-79U3M POL and the MER2-1220-32U3M, on x86-64. GigE
+    cameras, colour cameras and the Raspberry Pi are untested. The cable was pulled during a live view, not during a
     recording to disk.
 - **Trigger.** Only a placeholder; the camera always runs in free-run mode.
 - **Frames a HikRobot camera drops** (§7.5) are read from the frame number of the SDK

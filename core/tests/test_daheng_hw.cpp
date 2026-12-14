@@ -149,9 +149,11 @@ TEST_CASE("DahengCamera applies its settings while it streams", "[hardware][dahe
     REQUIRE(cam->getFrameRate(v));
     CHECK(v == Catch::Approx(rate.max).margin(0.5));
 
-    REQUIRE(cam->getTemperatureC(v));
-    CHECK(v > 0.0);
-    CHECK(v < 100.0);
+    if (cam->getTemperatureC(v))        // not every model has a sensor, e.g. the MER2-1220-32U3M
+    {
+        CHECK(v > 0.0);
+        CHECK(v < 100.0);
+    }
 }
 
 TEST_CASE("the four channels hold exactly the samples of the raw mosaic", "[hardware][daheng][polar]")

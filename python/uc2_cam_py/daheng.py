@@ -34,6 +34,8 @@ POLARIZATION_MODES: tuple[str, ...] = ("channels", "mosaic")
 MODELS: dict[str, dict[str, Any]] = {
     # Datasheet MER2-502-79U3M POL, V23.12.22: Sony IMX250 MZR.
     "MER2-502-79U3M POL": {"pixel_pitch_um": (3.45, 3.45)},
+    # Datasheet MER2-1220-32U3M/C(-L), V25.02.24: Sony IMX226.
+    "MER2-1220-32U3M": {"pixel_pitch_um": (1.85, 1.85)},
 }
 
 
