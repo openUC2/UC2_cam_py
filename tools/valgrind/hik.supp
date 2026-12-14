@@ -2,7 +2,7 @@
 # Only third-party noise and documented, intentional findings belong here.
 # Function names are mangled; regenerate candidates with --gen-suppressions=all.
 
-# --- Intentional payload race of the ring buffer (.claude/STATUS.md 11.1) ----
+# --- Intentional payload race of the ring buffer (Docs/RingBuff_REF.md 1) ---
 # The MT tests read slot bytes while the producer may be rewriting them and
 # validate afterwards with ReadHandle::stillValid(). helgrind/drd additionally
 # do not model std::atomic happens-before, so they report the same reads even

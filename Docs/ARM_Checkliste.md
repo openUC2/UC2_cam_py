@@ -598,7 +598,7 @@ bestimmt die SSD das Tempo.
       die `stop()` wartet. Dann kommen `no answer to the stop within 30000 ms - process killed` und
       `Measurement failed: … has no write statistics`. Die Aufnahme schreibt der Kernel trotzdem zu
       Ende. Vor dem nächsten Lauf `sync` abwarten. Das ist ein offener Punkt
-      ([.claude/openPoints.md](../.claude/openPoints.md), „Eine überschrittene Antwortfrist …“).
+      ([openPoints.md](../openPoints.md), „Eine überschrittene Antwortfrist …“).
     - **Damit der lange Lauf auf der SD-Karte trotzdem durchläuft:** den Rückstand für die Dauer
       des Laufs begrenzen, dann bleibt das `fsync()` am Ende unter 30 s. Die Verluste beginnen
       dabei früher. Alternativ die Bildrate senken, z. B. `--frame-rate 10` (etwa 23 MB/s).
@@ -630,7 +630,7 @@ bestimmt die SSD das Tempo.
   - **`No HikRobot camera found` oder `no new image within 5 s`:** zurück zu §9. Ohne Kamera
     misst `--simulated` beide Teile mit der simulierten Kamera (Mono16 1920 × 1200).
   - **Ergebnis zurückmelden:** die Ausgaben der drei Kamera-Läufe; sie schließen in
-    [.claude/openPoints.md](../.claude/openPoints.md) die Punkte „Speichermessung: lange Läufe und
+    [openPoints.md](../openPoints.md) die Punkte „Speichermessung: lange Läufe und
     Pi 5“ und „NEON-Pfad von `to_rgba` auf dem Pi 5 ausführen“.
 
 ## 12. Mit USB-Webcam (V4L2)
@@ -690,7 +690,7 @@ Systemdaten einsammeln:
 ```
 
 Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
-[.claude/openPoints.md](../.claude/openPoints.md) der Punkt „ARM-Checkliste: Reste“ schließen.
+[openPoints.md](../openPoints.md) der Punkt „ARM-Checkliste: Reste“ schließen.
 
 | § | Punkt | Ergebnis (ok / Fehler / übersprungen) | Bemerkung |
 |---|---|---|---|

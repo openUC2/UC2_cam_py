@@ -200,7 +200,7 @@ Payload-Race.** Alles andere ist ein echter Befund und wird behoben, nicht unter
 |---|---|---|
 | `leak:/MVS/lib/` | lsan.supp | Das SDK hält interne Objekte bis Prozessende |
 | `called_from_lib:libMvCameraControl.so`, `race:/MVS/lib/` | tsan.supp | SDK-interne Threads (u. a. `localtime`/`tzset`), nicht instrumentiert |
-| `race:test_ringbuffer_mt.cpp` | tsan.supp | §11.1 in STATUS: Die MT-Tests provozieren den Overwrite-Payload-Race absichtlich |
+| `race:test_ringbuffer_mt.cpp` | tsan.supp | [RingBuff_REF.md §1](RingBuff_REF.md#1-designvertrag): Die MT-Tests provozieren den Overwrite-Payload-Race absichtlich |
 | `*intact*` (Helgrind:Race, drd:ConflictingAccess) | hik.supp | dasselbe, zusätzlich fehlende `std::atomic`-Modellierung bei helgrind/drd |
 | `drd:CondErr` in `hik::RingBuffer*` | hik.supp | bewusstes `{ lock_guard } notify_all()` (Benachrichtigen außerhalb des Mutex) |
 | `obj:*/MVS/lib/*` (Leak, Race, PthAPIerror, CondErr) | hik.supp | SDK |

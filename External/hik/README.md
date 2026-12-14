@@ -46,7 +46,8 @@ SDK?" in the [FAQ of the main README](../../README.md#how-do-i-set-the-path-of-t
 The SDK files cannot configure the operating system. HikRobot's scripts for that are in
 `MVS/scripts/` - read them before running them with `sudo`:
 
-- **USB3 cameras:** `set_usb_priority.sh` (udev rule so a normal user may open the camera) and
+- **USB3 cameras:** a udev rule so a normal user may open the camera, by hand as in the
+  [main README](../../README.md#usb-cameras-udev-rules) or with `set_usb_priority.sh`, and
   `set_usbfs_memory_size.sh` (USB buffer memory for high frame rates).
 - **GigE cameras:** `set_rp_filter.sh` and `set_socket_buffer_size.sh` (recommended).
 

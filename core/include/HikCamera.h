@@ -67,7 +67,7 @@ public:
     /// a camera without that entry reports what it selects by default.
     /// Cooling is not supported: the node names of HikRobot's cooled models are
     /// not documented in the SDK, so canSetTemperature() and the setpoint calls
-    /// keep the CameraBase defaults (see .claude/openPoints.md, "HikRobot-TEC").
+    /// keep the CameraBase defaults (see openPoints.md, "HikRobot-TEC").
     bool getTemperatureC(double& celsius) override;
 
     /// Frames the camera or the SDK dropped since the last start: gaps in the

@@ -47,10 +47,11 @@ then names a folder with `inc/` and `lib/x86_64` (on a Raspberry Pi `lib/armv8`)
 
 ## What still needs root, once per machine
 
-A udev rule so that a normal user may open the camera, and more memory for USB transfers; both are
-in the [main README](../../README.md#daheng-cameras-are-not-found). `Galaxy/<arch>/config` holds
-Daheng's own rules file, `Galaxy/<arch>/scripts/set_usbfs_memory_size.sh` its script for the USB
-memory. That script changes the GRUB configuration: read it before running it with `sudo`.
+A [udev rule](../../README.md#usb-cameras-udev-rules) so that a normal user may open the camera, and
+[more memory for USB transfers](../../README.md#daheng-cameras-are-not-found), both in the main
+README. `Galaxy/<arch>/config` holds Daheng's own rules file,
+`Galaxy/<arch>/scripts/set_usbfs_memory_size.sh` its script for the USB memory. That script changes
+the GRUB configuration: read it before running it with `sudo`.
 
 ## Good to know
 

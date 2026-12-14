@@ -11,7 +11,7 @@ called_from_lib:libMvCameraControl.so
 race:/MVS/lib/
 
 # Intentional payload race of the ring buffer in FullPolicy::Overwrite
-# (.claude/STATUS.md section 11.1): a reader copies slot bytes while the
+# (Docs/RingBuff_REF.md section 1): a reader copies slot bytes while the
 # producer may already be rewriting them, and ReadHandle::stillValid() tells
 # afterwards whether the bytes were consistent. The MT tests provoke exactly
 # this on purpose. Scoped to that test file only - a report anywhere else is

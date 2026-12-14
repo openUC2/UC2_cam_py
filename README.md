@@ -29,9 +29,8 @@ buffer, recording to disk and zero-copy image access.
   libraries of their own (`hikcam_mvs`, `hikcam_daheng`).
 - **Tools:** `uv run main` (list the cameras, live view), a ring-buffer example, profiling and
   sanitizer setups ([Docs/Tooling.md](Docs/Tooling.md)).
-- **Platforms:** Linux on x86_64 (built and tested) and aarch64 (prepared, not yet run on
-  hardware: [Docs/ARM_Checkliste.md](Docs/ARM_Checkliste.md) is the checklist for the first run
-  on a Raspberry Pi 5).
+- **Platforms:** Linux on x86_64 and aarch64 (Raspberry Pi 5; the steps of a first run there are in
+  [Docs/ARM_Checkliste.md](Docs/ARM_Checkliste.md)). See [Tested hardware](#tested-hardware).
 
 ## Project layout
 
@@ -190,9 +189,9 @@ sequenceDiagram
   `External/hik/MVS`, not an installation in `/opt/MVS`; how to point it at another SDK is in
   the [FAQ](#how-do-i-set-the-path-of-the-camera-sdk). The installed Python package carries the
   runtime libraries in `uc2_cam_py/_mvs/`.
-  Still needed once per machine, with `sudo`: the udev rule / usbfs memory for USB3
-  cameras and the network settings for GigE — HikRobot's scripts for that land in
-  `External/hik/MVS/scripts/`.
+  Still needed once per machine, with `sudo`: the [udev rule](#usb-cameras-udev-rules) and usbfs
+  memory for USB3 cameras and the network settings for GigE — HikRobot's scripts for the memory and
+  the network land in `External/hik/MVS/scripts/`.
 - **The Daheng Galaxy SDK — optional in the same way.** Put Daheng's Linux packages
   (`Galaxy_Linux-<x86|arm64>_Gige-U3_<...>.zip`) into `External/daheng/` and run
   `uv run fetch_daheng` once; see [External/daheng/README.md](External/daheng/README.md). Daheng's
@@ -201,7 +200,8 @@ sequenceDiagram
   package `uc2_cam_py/_daheng/`. Without the SDK, `vendors()` leaves `"Daheng"` out and
   `create_camera(vendor="Daheng")` raises a `RuntimeError` that names the reason; importing the
   package only logs that at INFO level.
-  Once per machine, with `sudo`: a [udev rule and USB memory](#daheng-cameras-are-not-found).
+  Once per machine, with `sudo`: the [udev rule](#usb-cameras-udev-rules) and
+  [USB memory](#daheng-cameras-are-not-found).
 - **USB webcams (V4L2)** need only the kernel header `linux/videodev2.h` (package
   `linux-libc-dev` on Debian/Raspberry Pi OS, `kernel-headers` on Fedora), which a compiler
   setup usually brings. The CMake switch `HIK_V4L2` works like `HIK_MVS`: `AUTO` (default),
@@ -221,6 +221,50 @@ sequenceDiagram
   ```
 
   Without them everything still builds and runs **headless**.
+
+## USB cameras: udev rules
+
+udev is the Linux service that creates the device files for plugged-in hardware; a udev rule tells
+it who may open them. **Without a rule only root may open a USB industrial camera:** `lsusb` shows
+it, but `uv run main` and `list_cameras()` do not find it, and `create_camera()` fails.
+
+The rule is needed once per computer. Webcams (group `video`), GigE cameras and the simulated
+camera need none.
+
+1. **Create the rule** for your vendor:
+
+   ```bash
+   # HikRobot
+   echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="2bdf", MODE="0666"' | sudo tee /etc/udev/rules.d/99-mvs-usb.rules
+
+   # Daheng
+   echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="2ba2", MODE="0666"' | sudo tee /etc/udev/rules.d/99-daheng-usb.rules
+
+   # ToupTek (the rules that come with its SDK)
+   echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="0547", MODE="0666"
+   SUBSYSTEM=="usb", ATTRS{idVendor}=="04b4", MODE="0666"
+   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0547", MODE="0666"
+   SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04b4", MODE="0666"' | sudo tee /etc/udev/rules.d/99-toupcam.rules
+   ```
+
+2. **Load it**, then unplug the camera and plug it in again:
+
+   ```bash
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+
+3. **Check it.** `lsusb` prints e.g. `Bus 004 Device 009: ID 2ba2:4d55 Daheng Imaging ...`. The
+   device file with these two numbers must be open to everyone (`crw-rw-rw-`):
+
+   ```bash
+   ls -l /dev/bus/usb/004/009
+   ```
+
+- **ToupTek cameras are not supported by `uc2_cam_py` yet.** The rule is for ToupTek's own SDK and
+  programs. `04b4` is the ID of the USB chip maker Cypress, so the rule also opens other devices
+  with such a chip.
+- `MODE="0666"` lets every user of the computer use the camera.
+- For a camera of another vendor, `idVendor` is the four characters before the colon in `lsusb`.
 
 ## Preparing CMake
 - Initially CMake might fail, due to the absence of pybind11
@@ -622,15 +666,7 @@ selected in the CMake Tools status bar, in the active preset.
   1. correct camera installation
       - Camera should be shown in lsusb
       - `External/hik/MVS` contains `include/` and `lib/64` (or `lib/aarch64`) — else run `uv run fetch_mvs`
-  2. Usb rights are set correctly (or run `sudo External/hik/MVS/scripts/set_usb_priority.sh`)
-      - ls -l /dev/bus/usb/*/* | grep -i -B0 rw-rw-rw-
-      - if this doesn't show anything
-        - /etc/udev/rules.d/99-mvs-usb.rules
-        - Add line: SUBSYSTEM=="usb", ATTRS{idVendor}=="2bdf", MODE="0666"
-        - sudo udevadm control --reload-rules
-        - sudo udevadm trigger
-        - Unplug camera and plug again
-
+  2. your user may open the camera: [USB cameras: udev rules](#usb-cameras-udev-rules)
   3. make sure the USB filesystem buffer is large enough; the SDK ships
     `sudo External/hik/MVS/scripts/set_usbfs_memory_size.sh` for that.
 - **Verify against Hik's own tool**: the MVS GUI client (full MVS installation, optional)
@@ -654,15 +690,8 @@ selected in the CMake Tools status bar, in the active preset.
 
 `lsusb` must show the camera (`2ba2:... Daheng Imaging`). Then, once per computer:
 
-1. **udev rule**, so that a normal user may open the camera. Without it the search finds nothing
-   and logs a WARNING that names the camera:
-
-   ```bash
-   echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="2ba2", MODE="0666"' | sudo tee /etc/udev/rules.d/99-daheng-usb.rules
-   sudo udevadm control --reload-rules && sudo udevadm trigger
-   ```
-
-   Then unplug the camera and plug it in again.
+1. **[udev rule](#usb-cameras-udev-rules)**, so that a normal user may open the camera. Without it
+   the search finds nothing and logs a WARNING that names the camera.
 2. **USB memory.** Linux allows 16 MB for USB transfers by default, too little for a 5 MP camera:
 
    ```bash
@@ -684,6 +713,19 @@ selected in the CMake Tools status bar, in the active preset.
 "In use by another program?" when opening means what it says, e.g. Daheng's GalaxyView.
 
 # FAQ
+
+## My camera is not found. What can I do?
+
+1. **`lsusb` does not show the camera:** check the cable, the port and the power supply.
+2. **`lsusb` shows it, but `uv run main` does not: most often the udev rule is missing.** Compare
+   the numbers of bus and device in `lsusb` with the device file, e.g. `ls -l /dev/bus/usb/004/009`.
+   If it does not start with `crw-rw-rw-`, create the rule:
+   [USB cameras: udev rules](#usb-cameras-udev-rules). For a Daheng camera, a WARNING in the log
+   says the same. (Webcams need no rule, but your user must be in the group `video`.)
+3. **The rule is there:** `uc2_cam_py.vendors()` must name the vendor of the camera, else the
+   package was built without its SDK ([Requirements](#requirements)).
+4. **Still nothing:** see [Notes / troubleshooting](#notes--troubleshooting) for HikRobot and GigE
+   cameras, and [Daheng cameras are not found](#daheng-cameras-are-not-found).
 
 ## How do I set the path of the camera SDK?
 
@@ -801,3 +843,23 @@ There is **no software throttling** anywhere. The acquisition path is strictly `
 The requested rate can't exceed what **exposure time + sensor readout + ROI + interface bandwidth** allow. Example: a 50 ms exposure caps you near ~20 fps no matter what you request — ask for 30 and the camera silently regulates to what's achievable.
 
 `cam.frame_rate_per_sec = None` removes the limit; reading `frame_rate_per_sec` then returns the read-only `ResultingFrameRate` node, i.e. what the camera *actually* delivers given the current exposure/ROI. With a limit set, it returns the configured target.
+
+# Tested hardware
+
+| Camera | Interface | `vendor` | Tested on |
+|---|---|---|---|
+| HikRobot MV-CA023-10UM (mono, 1920 × 1200) | USB3 | `"HikRobot"` | PC, Raspberry Pi 5 (1) |
+| Daheng MER2-502-79U3M POL (polarization, 2448 × 2048) | USB3 | `"Daheng"` | PC |
+| "USB Camera3" (`0bda:5858`), YUYV 1920 × 1080 at 60 images/s | USB3 | `"V4L2"` | PC |
+| SunplusIT "HD Webcam" (`04f2:b71a`, built into a laptop), colour and infrared | USB2 | `"V4L2"` | PC |
+
+(1) Last tested in November 2026 with the versions 2.1 and 2.2, not since the MVS SDK runs in a
+program of its own.
+
+| Computer | System |
+|---|---|
+| PC, AMD Ryzen 9 5900HX (x86_64) | Nobara Linux 44 (Fedora) |
+| Raspberry Pi 5 (aarch64) | Raspberry Pi OS 64-bit (Trixie) |
+
+**Not tested yet:** GigE cameras, colour cameras of HikRobot and Daheng, several real cameras at
+once, and Daheng cameras and webcams on a Raspberry Pi.
