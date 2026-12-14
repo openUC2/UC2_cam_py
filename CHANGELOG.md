@@ -21,7 +21,30 @@ in your program.
 
 ### Added
 
-- `CameraInfo.user_name` and `CameraInfo.ip` (HikRobot; `""` for other vendors).
+- **Daheng cameras:** `create_camera(vendor="Daheng")`, through the same interface as HikRobot.
+  They also appear in `list_cameras()` and `uv run main`.
+  - Tested with the MER2-502-79U3M POL (USB3) on x86; on ARM only for function, under emulation. Not
+    tested: GigE and colour cameras, frame rates on ARM. On a Raspberry Pi 5 the SDK needs the kernel with 4 KB pages (README, "Daheng cameras
+    are not found").
+  - Options: `pixel_format="Mono8"|"Mono10"` (colour cameras: Bayer), `polarization` and
+    `link_throughput_mb_per_s=35...400`. The camera leaves the factory limited to 300 MB/s
+    (59.8 images/s); with 395 it delivers 78.8 images/s without losses. At 400 it loses an image
+    about every 14 s.
+  - The vendor's Galaxy SDK is not part of this repository: put the package into `External/daheng/`
+    and run `uv run fetch_daheng`, or set `DAHENG_ROOT` or `HIK_DAHENG=AUTO|ON|OFF`, the
+    counterparts of `MVS_ROOT` and `HIK_MVS`. `uc2_cam_worker_daheng --sdk-path` prints which SDK
+    gets loaded. Nothing has to be installed system-wide, except for a udev rule (README, "Daheng
+    cameras are not found").
+- **Polarization cameras with four channels:** `img.data` has the shape `(1024, 1224, 4)`, one
+  channel per angle, without a copy in Python. `Camera.polarization_angles_deg` names the angles,
+  `(0, 45, 90, 135)`; it is `None` for all other cameras. `polarization="mosaic"` delivers the raw
+  image of the sensor `(2048, 2448, 1)` instead. 0 degrees is along the image rows, counted
+  counter-clockwise as seen from behind the camera.
+  - New pixel formats `"PolarMono8"`, `"PolarMono10"`, `"PolarMono12"`. `create_camera(
+    vendor="Simulated", pixel_format="PolarMono8")` simulates such a camera.
+  - `ImgData.to_rgba()` and the live window show the mean of the four channels, `channels=` selects
+    one or three. The OME-TIFF export writes four channels and the pixel size of the 2x2 blocks.
+- `CameraInfo.user_name` and `CameraInfo.ip` (HikRobot, Daheng; `""` for other vendors).
 - `uc2_cam_worker_mvs --sdk-path` prints the directory of the MVS SDK that gets loaded, also
   without a camera.
 
@@ -30,6 +53,12 @@ in your program.
 - **One camera program per SDK:** `uc2_cam_worker_mvs` serves HikRobot cameras and searches for
   them, `uc2_cam_worker` (Simulated, V4L2) links no SDK any more. Before, the process of a
   simulated camera loaded the MVS SDK, too.
+- `vendors()` and `list_cameras()` name Daheng first, then HikRobot, Simulated and V4L2. Programs
+  that take the first entry of `list_cameras()` may get another camera; filter by `info.vendor`.
+- `uv run main` (`python -m uc2_cam_py`) ends by itself, with exit code 1, when the camera is lost,
+  e.g. unplugged. Before, it waited for a key.
+- The warning about images that a camera dropped names two more causes: a busy system, and a camera
+  that is faster than its connection.
 - `import uc2_cam_py` neither loads nor initialises an SDK and leaves `os.environ` alone. It used
   to set `ALLUSERSPROFILE` and `MVCAM_*`; now only the HikRobot processes get them.
 - `list_cameras()` searches HikRobot cameras in a process that ends again afterwards: 130 ms
@@ -51,6 +80,11 @@ in your program.
   once, with the advice to reinstall. Before, `create_camera` waited 30 s and then said "did not
   start".
 - Closing a HikRobot camera no longer prints `DEBUG: HIK::Finalizing SDK.` to stderr.
+- `uv run main` (`python -m uc2_cam_py`) ends after Ctrl+C or when its window is closed. Before, it
+  closed the camera, but then hung until Enter was pressed.
+- `Camera.is_recording` turns `False` as soon as a camera is unplugged (V4L2, Daheng). Before, it stayed
+  `True` until the next setting was read or written, and until then `start()` did nothing. A loop
+  `while cam.is_recording: cam.wait_for_image(...)` never ended and kept a CPU core busy.
 - `uv run main` (`python -m uc2_cam_py`) opens webcams that show up as several devices with the same
   serial number, e.g. colour and infrared. It now opens a webcam by its device path; before, it
   stopped with "serial number ... is not unique".

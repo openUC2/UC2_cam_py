@@ -35,13 +35,14 @@ note.txt
 HiKCam_Samplesusw/
 
 
-# HikRobot MVS packages and the SDK extracted from them by `uv run fetch_mvs`:
+# Camera SDK packages and what `uv run fetch_mvs` / `uv run fetch_daheng` extract from them:
 # proprietary, so never in git - only the README that explains them.
-# and other cameras
 External/hik/*
 !External/hik/README.md
 External/daheng/*
-
+!External/daheng/README.md
+External/touptek
+!External/touptek/README.md
 # Recordings, and the sample data of Examples/CharacterizePerformance.py (default target)
 *.uc2rb
 Examples/SampleData.json

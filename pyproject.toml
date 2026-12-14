@@ -62,7 +62,7 @@ allow-dict-calls-with-keyword-arguments = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "hardware: requires a connected camera (HikRobot/MVS, or a V4L2 webcam)",
+    "hardware: requires a connected camera (HikRobot, Daheng, or a V4L2 webcam)",
     "v4l2: requires a connected V4L2 camera (USB webcam); also marked hardware",
     "display: opens a preview window (skipped without DISPLAY/WAYLAND_DISPLAY)",
 ]
@@ -76,6 +76,8 @@ cache-keys = [
     { file = "core/**/*" },
     { file = "bindings/**/*" },
     { file = "External/hik/MVS/VERSION" },   # rewritten by `uv run fetch_mvs`
+    { file = "External/daheng/Galaxy/x86_64/VERSION" },    # rewritten by `uv run fetch_daheng`
+    { file = "External/daheng/Galaxy/aarch64/VERSION" },
     { file = "VERSION" },                    # the package version
 ]
 

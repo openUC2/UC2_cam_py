@@ -43,7 +43,8 @@ void FrameGapLog::note(uint32_t sequence, int64_t nowNs)
         {
             WARN(m_source + ": the camera dropped " + std::to_string(gap) + " frame(s) before frame "
                  + std::to_string(sequence) + ": the host did not take them in time (wait policy, a held "
-                 "image, a busy system); further losses are summarised every 5 s");
+                 "image, a busy system), or the camera is faster than its connection; further losses are "
+                 "summarised every 5 s");
             m_logged    = true;
             m_unlogged  = 0;
             m_lastLogNs = nowNs;

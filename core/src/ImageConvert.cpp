@@ -116,6 +116,33 @@ void loadStrided(const T* row, size_t n, uint32_t channels, uint32_t channel, fl
     }
 }
 
+/// Mean of all channels of a pixel. Integer sums, one multiplication: the
+/// result does not depend on the kernel set or on how the loop is vectorised.
+template <typename T>
+void loadMean(const T* row, size_t n, uint32_t channels, float* dst)
+{
+    const float share = 1.0f / static_cast<float>(channels);
+    if (channels == 4)   // polarization images: a fixed count the compiler can vectorise
+    {
+        for (size_t i = 0; i < n; ++i)
+        {
+            const int32_t sum = static_cast<int32_t>(row[4 * i]) + row[4 * i + 1] + row[4 * i + 2]
+                                + row[4 * i + 3];
+            dst[i] = static_cast<float>(sum) * share;
+        }
+        return;
+    }
+    for (size_t i = 0; i < n; ++i)
+    {
+        uint64_t sum = 0;
+        for (uint32_t c = 0; c < channels; ++c)
+        {
+            sum += row[i * channels + c];
+        }
+        dst[i] = static_cast<float>(sum) * share;
+    }
+}
+
 void fillBlack(uint8_t* dst, size_t pixels)
 {
     for (size_t i = 0; i < pixels; ++i)
@@ -183,6 +210,16 @@ public:
             for (int c = 0; c < 3; ++c)
             {
                 m_out[c] = c;
+            }
+        }
+        else if (job.layout == ColorLayout::Mean)
+        {
+            m_loader = Loader::Mean;
+            m_planes = 1;
+            m_gray   = true;
+            for (int& plane : m_out)
+            {
+                plane = 0;
             }
         }
         else
@@ -294,7 +331,7 @@ public:
     float hi() const { return m_hi; }
 
 private:
-    enum class Loader { One, Three, Strided, Bayer, Yuv422 };
+    enum class Loader { One, Three, Strided, Bayer, Yuv422, Mean };
 
     /// Planes of one source row, tagged with the row index.
     struct RowSet
@@ -460,6 +497,10 @@ private:
             convert::yuv422Row(src8() + row, w, m_job.layout == ColorLayout::Yuv422Uyvy ? 1 : 0,
                                planes[0], planes[1], planes[2]);
             break;
+        case Loader::Mean:
+            if (u8) { loadMean(src8() + row, w, m_job.channels, planes[0]); }
+            else    { loadMean(src16() + row, w, m_job.channels, planes[0]); }
+            break;
         }
     }
 
@@ -574,6 +615,10 @@ bool convertToRgba(const RgbaJob& job, uint8_t* dst, std::string* error)
         {
             return fail(error, "convertToRgba: YUV 4:2:2 needs an even width");
         }
+    }
+    else if (job.layout == ColorLayout::Mean)
+    {
+        // Any channel count and depth.
     }
     else if (job.layout == ColorLayout::Channels)
     {

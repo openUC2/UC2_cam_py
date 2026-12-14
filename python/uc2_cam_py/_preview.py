@@ -3,8 +3,9 @@
 The only public way to open a window is ``create_camera(..., debug_window=True)``,
 which runs a :class:`DebugWindow`. It uses the X11 window of the C++ core (no
 extra dependency). Images are reduced to an 8-bit grey view: colour is averaged
-(raw YUV 4:2:2 shows its luma), the contrast is stretched from the image minimum to its maximum, and the image
-is shrunk by an integer step until it fits the window.
+(raw YUV 4:2:2 shows its luma, a polarization image the mean of its four
+channels), the contrast is stretched from the image minimum to its maximum, and
+the image is shrunk by an integer step until it fits the window.
 """
 
 from __future__ import annotations

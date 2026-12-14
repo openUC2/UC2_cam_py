@@ -8,7 +8,7 @@ other tools open directly::
 
     for path in exporter.list_raw_files():          # the default recording folder
         with exporter.export_as_ome_tiff(path) as tif:
-            print(tif.filename, tif.series[0].shape)   # (T, H, W) or (T, H, W, 3)
+            print(tif.filename, tif.series[0].shape)   # (T, H, W) or (T, H, W, C)
 
 What goes where in the OME-TIFF:
 
@@ -108,7 +108,8 @@ def export_as_ome_tiff(
     Returns:
         tifffile.TiffFile: The written file, **open** - close it, best with
         ``with export_as_ome_tiff(path) as tif: ...``. ``tif.series[0]`` holds the
-        images, ``(T, H, W)`` for one channel or ``(T, H, W, 3)`` for RGB/BGR.
+        images, ``(T, H, W)`` for one channel, ``(T, H, W, 3)`` for RGB/BGR or
+        ``(T, H, W, 4)`` for a polarization camera.
 
     Raises:
         TypeError: ``path`` or ``output_path`` is not a str or a path.
@@ -137,8 +138,8 @@ def export_as_ome_tiff(
                 f"they were written); they are exported, marked \"torn\" in their frame annotation")
         xml = _ome_xml(meta, records, source)
         session_json = json.dumps(_session_fields(meta, source))
-        # One channel: grey pages. Three: RGB. Any other count (2 = raw YUV 4:2:2
-        # of a V4L2 camera): grey with extra samples - not RGB, which needs 3.
+        # One channel: grey pages. Three: RGB. Any other count (2 = raw YUV 4:2:2 of a
+        # V4L2 camera, 4 = polarization angles): grey with extra samples - not RGB, which needs 3.
         page = _page_options(meta.channels)
         bigtiff = len(records) * meta.frame_bytes + len(xml) > _BIGTIFF_ABOVE
 
@@ -191,12 +192,15 @@ def _session_fields(meta: ImgMetaData, source: Path) -> dict[str, Any]:
 
 
 def _physical_size_um(meta: ImgMetaData) -> tuple[float, float] | None:
-    """Pixel size in the image (x, y) in um: pixel pitch x binning, if the comment has both."""
+    """Pixel size in the image (x, y) in um: pixel pitch x binning, if the comment has both.
+
+    An image of a polarization camera with four channels has one pixel per 2 x 2 sensor pixels.
+    """
     try:
         info = json.loads(meta.comment)
         pitch = info["pixel_pitch_um"]
-        binning = int(info.get("binning") or 1)
-        return float(pitch[0]) * binning, float(pitch[1]) * binning
+        pixels = int(info.get("binning") or 1) * (2 if info.get("polarization_angles_deg") else 1)
+        return float(pitch[0]) * pixels, float(pitch[1]) * pixels
     except (ValueError, KeyError, TypeError, IndexError):
         return None
 

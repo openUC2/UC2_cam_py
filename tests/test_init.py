@@ -105,13 +105,14 @@ def test_missing_hikrobot_camera_raises_and_logs(rec_logger, tmp_path) -> None:
     assert rec_logger.has("ERROR", "Opening a HikRobot camera failed")
 
 
-def test_without_the_mvs_sdk_only_the_simulated_camera_is_available(monkeypatch, rec_logger, open_camera) -> None:
-    """A build without the MVS SDK (pretended here, so it runs in every build); V4L2 does not need it."""
+def test_without_the_mvs_sdk_the_other_vendors_stay_available(monkeypatch, rec_logger, open_camera) -> None:
+    """A build without the MVS SDK (pretended here, so it runs in every build); only HikRobot needs it."""
     monkeypatch.setattr(uc2_cam_py._hik, "HAVE_MVS", False)
     monkeypatch.setattr(uc2_cam_py._hik, "MVS_MISSING_REASON", "/opt/MVS/include/MvCameraControl.h is missing")
-    without_sdk = ["Simulated", "V4L2"] if uc2_cam_py._hik.HAVE_V4L2 else ["Simulated"]
-    assert uc2_cam_py.vendors() == without_sdk
-    assert [c.vendor for c in uc2_cam_py.list_cameras() if c.vendor != "V4L2"] == ["Simulated"]
+    others = (["Daheng"] * uc2_cam_py._hik.HAVE_DAHENG + ["Simulated"] + ["V4L2"] * uc2_cam_py._hik.HAVE_V4L2)
+    assert uc2_cam_py.vendors() == others
+    listed = [c.vendor for c in uc2_cam_py.list_cameras()]
+    assert "HikRobot" not in listed and "Simulated" in listed
     assert defaults.VENDOR == "HikRobot"
     for vendor in ("HikRobot", None):   # asked for by name, and as the default vendor: no fallback
         rec_logger.clear()
@@ -151,7 +152,8 @@ def test_list_cameras_skips_a_vendor_whose_search_fails(monkeypatch, caplog) -> 
         raise RuntimeError("SDK not initialised")
 
     monkeypatch.setattr(uc2_cam_py.HikRobotCamera, "_discover", classmethod(fail))
-    assert [c.vendor for c in uc2_cam_py.list_cameras() if c.vendor != "V4L2"] == ["Simulated"]   # webcams may follow
+    listed = [c.vendor for c in uc2_cam_py.list_cameras()]
+    assert "HikRobot" not in listed and "Simulated" in listed   # Daheng cameras and webcams may be there, too
     assert "Searching HikRobot cameras failed: SDK not initialised" in caplog.text
 
 

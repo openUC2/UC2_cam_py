@@ -297,7 +297,8 @@ void Worker::openBuiltin(const std::string& vendor, const std::string& connectio
             {
                 if (!SimCamera::pixelFormatByName(kv.second, o.pixelFormat))
                 {
-                    throw std::invalid_argument("SimCamera: pixel_format must be 'Mono8' or 'Mono16'");
+                    throw std::invalid_argument(std::string("SimCamera: pixel_format must be ")
+                                                + SimCamera::kPixelFormats);
                 }
             }
             else if (kv.first == "sensor_width")  { o.sensorWidth  = parseUnsigned("SimCamera", kv.first, kv.second); }

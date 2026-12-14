@@ -32,7 +32,10 @@ enum class ColorLayout : uint8_t
     /// limited range (Y 16..235): YUYV = Y0 U Y1 V, UYVY = U Y0 V Y1. A pixel
     /// pair shares U and V. The width must be even.
     Yuv422Yuyv = 5,
-    Yuv422Uyvy = 6
+    Yuv422Uyvy = 6,
+    /// Grey from the mean of all channels, e.g. of the four directions of a
+    /// polarization camera: the image without its polarization.
+    Mean = 7
 };
 
 /// One conversion. The source is row-major and tightly packed: @ref height

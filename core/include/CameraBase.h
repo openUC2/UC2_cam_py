@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -58,13 +59,19 @@ static const int64_t RGB8           = 0x02180014;
 static const int64_t BGR8           = 0x02180015;
 static const int64_t YUV422_8_UYVY  = 0x0210001F;
 static const int64_t YUV422_8       = 0x02100032;
+// Not in the PFNC, hence with its bit for custom formats (31): the raw mosaic of
+// a polarization camera, sorted into four channels (PolarMosaic.h). No camera
+// delivers these; the device class sorts a Mono* image into them.
+static const int64_t PolarMono8     = 0x81200001;
+static const int64_t PolarMono10    = 0x81400002;
+static const int64_t PolarMono12    = 0x81400003;
 } // namespace pfnc
 
 /// How one pixel format is stored in the ring buffer and exposed to numpy.
 struct PixelLayout
 {
     bool        supported = false;              ///< false: cannot be stored as is
-    uint32_t    channels  = 0;                  ///< 1 (mono / raw Bayer), 2 (YUV 4:2:2) or 3 (RGB/BGR)
+    uint32_t    channels  = 0;                  ///< 1 (mono / raw Bayer), 2 (YUV 4:2:2), 3 (RGB/BGR) or 4 (polarization)
     PixelDepth  depth     = PixelDepth::UInt8;  ///< sample type of one channel
     const char* name      = "unknown";          ///< e.g. "Mono12", "BayerRG8"
 };
@@ -72,9 +79,14 @@ struct PixelLayout
 /// @return the ring-buffer layout of PFNC pixel format @p pixelFormat.
 ///         Mono8/Bayer*8 -> 1 x uint8, Mono10/12/16 and Bayer*10/12/16
 ///         (unpacked, 16-bit containers) -> 1 x uint16, RGB8/BGR8 -> 3 x uint8,
-///         YUV422_8 (YUYV) and YUV422_8_UYVY -> 2 x uint8, stored raw.
+///         YUV422_8 (YUYV) and YUV422_8_UYVY -> 2 x uint8, stored raw,
+///         PolarMono8 -> 4 x uint8, PolarMono10/12 -> 4 x uint16.
 ///         Packed formats are reported as unsupported.
 PixelLayout pixelLayout(int64_t pixelFormat);
+
+/// @return the format of a @p mono polarization mosaic (Mono8/10/12) once it is
+///         sorted into four channels (PolarMono8/10/12); 0 for any other format.
+int64_t polarPixelFormat(int64_t mono);
 
 /// @return storable formats a device may be switched to instead of
 ///         @p pixelFormat, best first: for the unsupported packed formats
@@ -308,9 +320,18 @@ protected:
     CameraBase(std::string vendor, std::string model, std::string serial,
                std::string connectionType, int index);
 
+    /// Writes one frame into the ring slot it is given (as many bytes as were
+    /// announced to deliverFrame()).
+    using FrameCopy = std::function<void(void* slot)>;
+
     /// Producer entry point, called on the device's delivery thread for every
     /// frame. Performs the single copy into the ring.
     void deliverFrame(const void* data, uint64_t nbytes);
+
+    /// The same for a device that rearranges its samples on the way (e.g.
+    /// splitPolarMosaic()): @p copy takes the place of the memcpy, so it stays
+    /// the only copy. It is not called for a frame that is not stored.
+    void deliverFrame(uint64_t nbytes, const FrameCopy& copy);
 
     /// Count a frame the device delivered but marked as broken, so that it is
     /// not stored (it shows in framesRejected()).

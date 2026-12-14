@@ -132,7 +132,9 @@ public:
     /// Close the camera, let the camera process end and collect it (killed
     /// after 2 s if it does not end by itself). Idempotent.
     void close();
-    bool isRunning() const { return m_running.load(); }
+    /// Also false as soon as the camera process ended the acquisition by itself
+    /// (device unplugged): read from the shared ring buffer, without a round trip.
+    bool isRunning() const;
 
     bool readLatest(CameraBase::Image& out);
     /// As CameraBase::waitForImage(). Also returns false at once when the

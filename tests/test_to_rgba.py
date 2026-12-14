@@ -227,6 +227,25 @@ def test_yuv422_takes_no_other_channels_an_even_width_and_two_channels() -> None
         _img(np.zeros((2, 4, 1), np.uint8)).to_rgba(pixel_format="YUV422_8")
 
 
+@pytest.mark.parametrize("pixel_format, dtype, maximum",
+                         [("PolarMono8", np.uint8, 255), ("PolarMono10", np.uint16, 1023),
+                          ("PolarMono12", np.uint16, 4095)])
+def test_polarization_images_show_the_mean_of_their_channels(pixel_format, dtype, maximum) -> None:
+    rng = np.random.default_rng(3)
+    data = rng.integers(0, maximum + 1, size=(20, 30, 4), dtype=dtype)
+    mean = data.astype(np.float64).mean(axis=2, keepdims=True)
+    img = _img(data, _FakeHandle(pixel_format))
+    for width, height in ((30, 20), (13, 9)):
+        _assert_close(img.to_rgba(width), _reference(mean, width, height, 0, maximum, (0, 0, 0)))
+    # One angle as grey, or three of them as colours.
+    _assert_close(img.to_rgba(channels=2), _reference(data, 30, 20, 0, maximum, (2, 2, 2)))
+    _assert_close(img.to_rgba(channels=(0, None, 3)), _reference(data, 30, 20, 0, maximum, (0, -1, 3)))
+    with pytest.raises(ValueError):
+        img.to_rgba(channels=4)
+    with pytest.raises(ValueError, match="needs 4 channel"):
+        _img(data[..., :3]).to_rgba(pixel_format=pixel_format)
+
+
 def test_value_range_tuple_and_auto() -> None:
     data = np.arange(1000, 1101, dtype=np.uint16).reshape(1, 101)
     tup = _img(data).to_rgba(value_range=(1000, 1100))

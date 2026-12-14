@@ -15,12 +15,13 @@ ring buffer, optional recording to disk and zero-copy image access::
 The three ways to get the newest image - polling, waiting, callback - are shown
 in ``Examples/newest_image.py``.
 
-Vendors: "HikRobot" (MVS SDK), "Simulated" (synthetic images, no hardware) and
-"V4L2" (USB webcams, images stored raw).
+Vendors: "HikRobot" (MVS SDK), "Daheng" (Galaxy SDK, also polarization cameras
+with four channels), "Simulated" (synthetic images, no hardware) and "V4L2" (USB
+webcams, images stored raw).
 The interface specification is ``Docs/UC2_cam_py_interface.md``.
 
-Importing the package loads no camera SDK - the MVS SDK only ever runs in the
-processes of HikRobot cameras - and starts forwarding the C++ core's log messages
+Importing the package loads no camera SDK - an SDK only ever runs in the
+processes of its own cameras - and starts forwarding the C++ core's log messages
 to Python ``logging``.
 """
 
@@ -36,6 +37,7 @@ from .camera import (
     list_cameras,
     vendors,
 )
+from .daheng import DahengCamera, no_daheng_message
 from .data import ImgData, ImgMetaData
 from .hikrobot import HikRobotCamera, no_mvs_message
 from .simulated import SimulatedCamera
@@ -52,6 +54,7 @@ __all__ = [
     "Camera",
     "ImgData",
     "ImgMetaData",
+    "DahengCamera",
     "HikRobotCamera",
     "SimulatedCamera",
     "V4L2Camera",
@@ -70,3 +73,8 @@ if not _hik.HAVE_MVS:
     # Built without the MVS SDK: no HikRobot cameras. Without a configured
     # logging setup this ERROR still reaches stderr (logging.lastResort).
     _logging.package_logger().error(no_mvs_message())
+
+if not _hik.HAVE_DAHENG:
+    # Only INFO: an installation for HikRobot cameras alone is complete without it.
+    # create_camera(vendor="Daheng") names the reason and the way out.
+    _logging.package_logger().info(no_daheng_message())

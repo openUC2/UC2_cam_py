@@ -26,6 +26,13 @@ namespace hik {
 /// only - they do not change the image, so the spot position stays exactly
 /// predictable (spotPositionFor()).
 ///
+/// Polarization: with the format PolarMono8 or PolarMono12 it simulates a
+/// polarization camera. The spot is then linearly polarized light (kPolarAoLPDeg,
+/// kPolarDoLP); the sensor's mosaic is rendered and sorted into four channels
+/// by splitPolarMosaic() on delivery, as with a real camera. An image pixel is
+/// a block of 2 x 2 sensor pixels, and binning is fixed to 1, because it would
+/// mix the four directions.
+///
 /// Simulated cooling (TEC): the sensor starts at kAmbientC and approaches its
 /// target - the setpoint, or kAmbientC with cooling off - exponentially with
 /// the time constant kCoolingTauS. The temperature is computed from the time
@@ -39,7 +46,7 @@ public:
     {
         std::string serial         = "SIM-0001";
         std::string connectionType = "USB3";            ///< mirrored, "USB3" or "GigE"
-        int64_t     pixelFormat    = pfnc::Mono16;      ///< Mono8 or Mono16
+        int64_t     pixelFormat    = pfnc::Mono16;      ///< Mono8, Mono16, PolarMono8 or PolarMono12
         uint32_t    sensorWidth    = 1920;
         uint32_t    sensorHeight   = 1200;
         double      frameRate      = 10.0;              ///< initial frame rate
@@ -53,9 +60,19 @@ public:
     static constexpr double kCoolingTauS   = 0.3;    ///< time constant of the approach, in s
     static constexpr double kReachedTolC   = 0.5;    ///< |T - setpoint| that counts as reached
 
-    /// PFNC code of the pixel format called @p name ("Mono8" or "Mono16").
-    /// @return false for any other name.
+    static constexpr double kPolarAoLPDeg  = 30.0;   ///< angle of the simulated linear polarization
+    static constexpr double kPolarDoLP     = 0.5;    ///< its degree: 0 = unpolarized, 1 = fully
+
+    /// The formats pixelFormatByName() knows, for error messages.
+    static const char* const kPixelFormats;
+
+    /// Code of the pixel format called @p name ("Mono8", "Mono16", "PolarMono8"
+    /// or "PolarMono12"). @return false for any other name.
     static bool pixelFormatByName(const std::string& name, int64_t& pfncCode);
+
+    /// Share of the light that passes a polarizer at @p angleDeg (Malus' law),
+    /// relative to the best angle: 1 at kPolarAoLPDeg, the least at 90 degrees to it.
+    static double polarTransmission(double angleDeg);
 
     explicit SimCamera(const Options& opt);
     ~SimCamera() override;
@@ -67,14 +84,14 @@ public:
     bool canSetExposure() override  { return true; }
     bool canSetGain() override      { return true; }
     bool canSetFrameRate() override { return true; }
-    bool canSetBinning() override   { return true; }
+    bool canSetBinning() override   { return !polar(); }
     bool canSetTrigger() override   { return false; }
     bool canSetRoi() override       { return true; }
 
     ValueRange exposureRangeMs() override;
     ValueRange frameRateRange() override;
     ValueRange gainRangeDb() override;
-    std::vector<uint32_t> binningValues() override { return { 1, 2, 4 }; }
+    std::vector<uint32_t> binningValues() override;
 
     bool getExposureMs(double& ms) override;
     bool getFrameRate(double& fps) override;
@@ -120,6 +137,8 @@ private:
     static const int64_t kMinWidth  = 16;
     static const int64_t kMinHeight = 8;
 
+    /// A polarization camera: an image pixel is a block of 2 x 2 sensor pixels.
+    bool polar() const { return pixelLayout(m_opt.pixelFormat).channels == 4; }
     void run();
     double periodSeconds() const;
     /// Sensor temperature now; m_stateMtx must be held.

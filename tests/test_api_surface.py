@@ -114,3 +114,4 @@ def test_all_exports_exist() -> None:
         assert hasattr(uc2_cam_py, name), name
     assert "Simulated" in uc2_cam_py.vendors()
     assert ("HikRobot" in uc2_cam_py.vendors()) == uc2_cam_py._hik.HAVE_MVS   # needs the MVS SDK
+    assert ("Daheng" in uc2_cam_py.vendors()) == uc2_cam_py._hik.HAVE_DAHENG  # needs the Galaxy SDK

@@ -8,6 +8,7 @@
 #   uv run py_versions pytest under every Python version requires-python allows, one
 #                      environment each in build/venv-py<version>  (uv run py_versions 3.15 -k wait)
 #   uv run fetch_mvs   extract the HikRobot SDK from External/hik/*.zip into External/hik/MVS
+#   uv run fetch_daheng  extract the Daheng SDK from External/daheng/*.zip into External/daheng/Galaxy
 
 [project]
 name = "uc2-cam-py-devtasks"
@@ -23,6 +24,7 @@ c_tests = "uc2_devtasks:c_tests"
 all_tests = "uc2_devtasks:all_tests"
 py_versions = "uc2_devtasks:py_versions"
 fetch_mvs = "uc2_devtasks.mvs:main"
+fetch_daheng = "uc2_devtasks.daheng:main"
 
 [build-system]
 requires = ["uv_build>=0.12.19,<0.13"]

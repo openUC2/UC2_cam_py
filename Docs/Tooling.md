@@ -107,6 +107,12 @@ tools/analyze.sh drd      build/debug/core/tests/hikcam_core_tests "[mt]"
 | memcheck / helgrind / drd, `[mt]` + `[sdk]` | 0 Fehler nach Suppressions |
 | `RingBuffExample` unter ASan und TSan | `RESULT: PASS`, keine Meldungen |
 
+**Galaxy-SDK (Daheng) und TSan vertragen sich nicht.** `GXCloseLib()` wartet auf einen eigenen Thread,
+bis `pthread_kill(thread, 0)` den Fehler `ESRCH` liefert. glibc gibt diese Antwort nur noch Programmen, die
+gegen eine Version vor 2.34 gelinkt sind; TSan ruft dazwischen die heutige Variante auf, die `0` liefert, und
+das SDK wartet endlos. Der TSan-Build registriert deshalb die Daheng-Tests mit `[sdk]` und `[hardware]`
+nicht. Folge: `DahengCamera` und `GxDevice` prüft TSan nicht; unter ASan laufen sie mit Kamera.
+
 Zwei bekannte **Timing-Effekte** unter valgrind (keine Speicherfehler):
 - Der Test *„under Wait a keeping-up consumer loses nothing“* scheitert unter memcheck/callgrind.
   Der Consumer ist dort so langsam, dass das Wait-Timeout (`waitTimeoutMs`) abläuft.

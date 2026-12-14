@@ -3,6 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
+import pty
+import select
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
@@ -76,3 +85,62 @@ def test_opens_a_webcam_by_its_device_because_serial_numbers_repeat(answers, mon
     assert cli.main() == 0
     assert opened[0]["vendor"] == "V4L2" and opened[0]["device"] == paths[1]
     assert opened[0].get("serial") is None    # would be ambiguous
+
+
+def _run_in_a_terminal(stop: Callable[[int, int], None]) -> tuple[int, str]:
+    """Show the simulated camera with the real program, then stop(pid, terminal); (exit code, output).
+
+    A process and a terminal of its own, because the end of the process is tested, too.
+    """
+    terminal, program_side = pty.openpty()
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    # In a new session, the terminal that is opened first becomes the one whose Ctrl+C counts.
+    process = subprocess.Popen(["sh", "-c", 'exec "$1" -m uc2_cam_py <>"$0" >&0 2>&1',
+                                os.ttyname(program_side), sys.executable], env=env, start_new_session=True)
+    out, chosen, stopped = b"", False, False
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            ended = process.poll() is not None
+            while select.select([terminal], [], [], 0.1)[0]:
+                out += os.read(terminal, 4096)
+            if ended:
+                return process.returncode, out.decode()
+            if not chosen and b"Camera index" in out:
+                row = next(line for line in out.decode().splitlines() if "UC2-SIM" in line)
+                os.write(terminal, row.split()[0].encode() + b"\n")
+                chosen = True
+            if not stopped and b"Live view running" in out:
+                time.sleep(0.5)   # until the program waits for a key
+                stop(process.pid, terminal)
+                stopped = True
+                deadline = time.monotonic() + 10
+        pytest.fail("the program did not end:\n" + out.decode())
+    finally:
+        process.kill()
+        process.wait()
+        os.close(terminal)
+        os.close(program_side)
+
+
+@pytest.mark.parametrize("key", [b"\n", b"\x03"], ids=["Enter", "Ctrl+C"])
+def test_one_key_ends_the_program(key) -> None:
+    code, out = _run_in_a_terminal(lambda pid, terminal: os.write(terminal, key))
+    assert code == 0
+    assert "Camera closed" in out
+
+
+def test_a_lost_camera_ends_the_program() -> None:
+    """Nobody has to press a key for a camera that is gone. Here its process dies; unplugging ends
+    the acquisition the same way."""
+    if not uc2_cam_py.defaults.SEPARATE_PROCESS:
+        pytest.skip("needs a camera process")
+
+    def kill_the_camera_process(pid: int, _terminal: int) -> None:
+        children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+        assert len(children) == 1
+        os.kill(int(children[0]), signal.SIGKILL)
+
+    code, out = _run_in_a_terminal(kill_the_camera_process)
+    assert code == 1
+    assert "live view ended" in out

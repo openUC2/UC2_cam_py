@@ -1,6 +1,7 @@
 # ---------------------------------------------------------------------------
 # C++ unit tests, built with Catch2 v3: hikcam_core_tests for everything without
-# a camera SDK, hikcam_mvs_tests for the MVS SDK's side (only in a build with it).
+# a camera SDK, hikcam_mvs_tests for the MVS SDK's side and hikcam_daheng_tests for
+# the Galaxy SDK's (each only in a build with it).
 #
 # Enabled from the parent via -DHIK_BUILD_TESTS=ON. Catch2 is fetched at
 # configure time (needs network once, then it is cached in the build tree).
@@ -26,6 +27,7 @@ set(HIK_TEST_SOURCES
     test_camera_helpers.cpp
     test_framegaplog.cpp
     test_simcamera.cpp
+    test_polar_mosaic.cpp
     test_ringbuffer.cpp
     test_ringbuffer_stream.cpp
     test_ringbuffer_mt.cpp
@@ -52,15 +54,19 @@ target_link_libraries(hikcam_core_tests PRIVATE
 # (ImageConvertKernels.h, internal to the library).
 target_include_directories(hikcam_core_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 
-# test_worker.cpp starts the real camera process, and a stand-in that reports
-# the wrong software version (fake_worker.cpp).
+# test_worker.cpp starts the real camera process, a stand-in that reports
+# the wrong software version (fake_worker.cpp), and one whose camera gets
+# "unplugged" (unplug_worker.cpp).
 add_executable(uc2_cam_fake_worker fake_worker.cpp)
 target_link_libraries(uc2_cam_fake_worker PRIVATE ${HIK_CAM_CORE_TARGET_NAME})
+add_executable(uc2_cam_unplug_worker unplug_worker.cpp)
+target_link_libraries(uc2_cam_unplug_worker PRIVATE ${HIK_CAM_CORE_TARGET_NAME})
 
-add_dependencies(hikcam_core_tests uc2_cam_worker uc2_cam_fake_worker)
+add_dependencies(hikcam_core_tests uc2_cam_worker uc2_cam_fake_worker uc2_cam_unplug_worker)
 target_compile_definitions(hikcam_core_tests PRIVATE
     UC2_CAM_WORKER_PATH="$<TARGET_FILE:uc2_cam_worker>"
-    UC2_CAM_FAKE_WORKER_PATH="$<TARGET_FILE:uc2_cam_fake_worker>")
+    UC2_CAM_FAKE_WORKER_PATH="$<TARGET_FILE:uc2_cam_fake_worker>"
+    UC2_CAM_UNPLUG_WORKER_PATH="$<TARGET_FILE:uc2_cam_unplug_worker>")
 
 # Everything that uses the MVS SDK, in this process or in uc2_cam_worker_mvs.
 if(HIK_HAVE_MVS)
@@ -81,6 +87,22 @@ if(HIK_HAVE_MVS)
         UC2_CAM_WORKER_MVS_PATH="$<TARGET_FILE:uc2_cam_worker_mvs>")
 endif()
 
+# The same for the Galaxy SDK and uc2_cam_worker_daheng.
+if(HIK_HAVE_DAHENG)
+    set(HIK_DAHENG_TEST_SOURCES
+        test_gxerror.cpp
+        test_worker_daheng.cpp)
+    if(HIK_ENABLE_HARDWARE_TESTS)
+        list(APPEND HIK_DAHENG_TEST_SOURCES test_daheng_hw.cpp)   # SKIPs without a camera
+    endif()
+    add_executable(hikcam_daheng_tests ${HIK_DAHENG_TEST_SOURCES})
+    target_link_libraries(hikcam_daheng_tests PRIVATE hikcam_daheng Catch2::Catch2WithMain)
+    set_target_properties(hikcam_daheng_tests PROPERTIES BUILD_RPATH "${DAHENG_LIB_DIR}")
+    add_dependencies(hikcam_daheng_tests uc2_cam_worker_daheng)
+    target_compile_definitions(hikcam_daheng_tests PRIVATE
+        UC2_CAM_WORKER_DAHENG_PATH="$<TARGET_FILE:uc2_cam_worker_daheng>")
+endif()
+
 # Register each Catch2 TEST_CASE with CTest so `ctest` lists them individually.
 #
 # SKIP_RETURN_CODE 4: Catch2 exits with 4 when every test case in the run was
@@ -92,5 +114,18 @@ catch_discover_tests(hikcam_core_tests
     PROPERTIES SKIP_RETURN_CODE 4)
 if(HIK_HAVE_MVS)
     catch_discover_tests(hikcam_mvs_tests
+        PROPERTIES SKIP_RETURN_CODE 4)
+endif()
+if(HIK_HAVE_DAHENG)
+    # The Galaxy SDK cannot run under ThreadSanitizer: GXCloseLib() waits for a
+    # thread of the SDK with pthread_kill(thread, 0) until that returns ESRCH.
+    # glibc keeps that answer for programs linked before 2.34 only; TSan's
+    # interceptor calls today's version, which returns 0, so the wait never ends.
+    set(_daheng_test_spec "")
+    if("thread" IN_LIST HIK_SANITIZERS)
+        message(STATUS "HIK: ThreadSanitizer -> no tests that load the Galaxy SDK")
+        set(_daheng_test_spec TEST_SPEC "~[sdk]~[hardware]")
+    endif()
+    catch_discover_tests(hikcam_daheng_tests ${_daheng_test_spec}
         PROPERTIES SKIP_RETURN_CODE 4)
 endif()

@@ -24,7 +24,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Self
 
-from . import _callback, _logging, _preview, _resources, defaults
+from . import _callback, _hik, _logging, _preview, _resources, defaults
 from ._hik import FrameMark
 from .data import ImgData, ImgMetaData
 
@@ -36,7 +36,7 @@ Roi = tuple[int, int, int, int]
 MAX_WAIT_MS = 2**32 - 1
 
 #: Connection types accepted by :func:`create_camera` (canonical spelling).
-#: "USB2" only occurs with V4L2 cameras (webcams); HikRobot cameras are USB3 or GigE.
+#: "USB2" only occurs with V4L2 cameras (webcams); HikRobot and Daheng cameras are USB3 or GigE.
 CONNECTION_TYPES: tuple[str, ...] = ("USB3", "GigE", "USB2")
 
 #: Binning factors of the interface specification.
@@ -60,10 +60,10 @@ def register_vendor(cls: type[Camera]) -> type[Camera]:
 
 
 def vendors() -> list[str]:
-    """Names of the available vendors (e.g. ``["HikRobot", "Simulated", "V4L2"]``).
+    """Names of the available vendors (e.g. ``["Daheng", "HikRobot", "Simulated", "V4L2"]``).
 
     A vendor this build cannot drive is left out: without the MVS SDK, HikRobot;
-    without ``linux/videodev2.h`` (not Linux), V4L2.
+    without the Galaxy SDK, Daheng; without ``linux/videodev2.h`` (not Linux), V4L2.
     """
     return [c.VENDOR for c in _VENDORS.values() if c._unavailable() is None]
 
@@ -84,8 +84,8 @@ class CameraInfo:
             ``""`` for a simulated camera.
         device (str | None): V4L2 only: the stable path of the camera,
             ``/dev/v4l/by-id/...`` (addition). None for the other vendors.
-        user_name (str): HikRobot only: the name the user gave the camera (may be empty).
-        ip (str): HikRobot only: current IP address of a GigE camera, else ``""``.
+        user_name (str): HikRobot and Daheng only: the name the user gave the camera (may be empty).
+        ip (str): HikRobot and Daheng only: current IP address of a GigE camera, else ``""``.
     """
 
     vendor: str
@@ -100,8 +100,8 @@ class CameraInfo:
 def list_cameras() -> list[CameraInfo]:
     """All cameras that can be opened, over every vendor (in the order of :func:`vendors`).
 
-    HikRobot cameras are searched in a camera process that ends again afterwards,
-    so their SDK is never loaded into this process. A vendor whose search fails
+    HikRobot and Daheng cameras are searched in a camera process of their own that
+    ends again afterwards, so no SDK is ever loaded into this process. A vendor whose search fails
     (e.g. its SDK cannot be loaded) is skipped with a warning; the others are
     still listed.
 
@@ -490,8 +490,19 @@ class Camera:
         return str(self._backend.pixel_layout()[3])
 
     @property
+    def polarization_angles_deg(self) -> tuple[int, ...] | None:
+        """tuple[int, ...] | None: Polarizer angle in degrees of each channel of ``ImgData.data``
+        (addition): ``(0, 45, 90, 135)`` for a polarization camera that delivers its four
+        directions as channels, None for any other image. It is the direction of the light that
+        passes: 0 along the image rows, counted counter-clockwise as seen from behind the camera."""
+        return _hik.POLARIZATION_ANGLES_DEG if self.pixel_format.startswith("PolarMono") else None
+
+    @property
     def image_size(self) -> tuple[int, int]:
-        """tuple[int, int]: Current image size (width, height) after ROI and binning (addition)."""
+        """tuple[int, int]: Current image size (width, height) after ROI and binning (addition).
+
+        Half the ROI in each direction if the images have polarization channels.
+        """
         size = self._backend.image_size() or (0, 0)
         return (int(size[0]), int(size[1]))
 
@@ -949,6 +960,7 @@ class Camera:
             "connection_type": self.connection_type,
             "index": self.index,
             "pixel_format": self.pixel_format,
+            "polarization_angles_deg": self.polarization_angles_deg,
             "exposure_time_ms": self.exposure_time_ms,
             "gain_db": self.gain_db,
             "frame_rate_per_sec": self.frame_rate_per_sec,
@@ -1098,8 +1110,8 @@ def create_camera(
     """Open a camera and return it as a :class:`Camera`.
 
     Args:
-        vendor: ``"HikRobot"``, ``"Simulated"`` or ``"V4L2"`` (USB webcam;
-            case-insensitive); None -> ``defaults.VENDOR``.
+        vendor: ``"Daheng"``, ``"HikRobot"``, ``"Simulated"`` or ``"V4L2"`` (USB
+            webcam; case-insensitive); None -> ``defaults.VENDOR``.
         connection_type: ``"USB3"``, ``"GigE"``, ``"USB2"`` (V4L2 only) or None (any).
         serial: Serial number of the camera to open. Not together with ``index``.
         index: Index among the cameras of ``connection_type``. Without serial and
@@ -1121,9 +1133,10 @@ def create_camera(
             spread over the CPU cores without further ado and a crashing camera
             SDK cannot take this process down. Images are still read zero-copy
             (shared memory). False runs it in this process (e.g. for a debugger),
-            which HikRobot refuses with a ValueError: its SDK is never loaded
-            here. None -> ``defaults.SEPARATE_PROCESS`` (True).
-        **vendor_options: Vendor-specific extras (Simulated: ``pixel_format``,
+            which HikRobot and Daheng refuse with a ValueError: their SDKs are
+            never loaded here. None -> ``defaults.SEPARATE_PROCESS`` (True).
+        **vendor_options: Vendor-specific extras (Daheng: ``polarization``,
+            ``pixel_format``, ``link_throughput_mb_per_s``; Simulated: ``pixel_format``,
             ``sensor_width``, ``sensor_height``, ``frame_rate``; V4L2: ``device``,
             ``pixel_format``, ``width``, ``height``, ``frame_rate``).
 

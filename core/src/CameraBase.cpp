@@ -73,12 +73,26 @@ PixelLayout pixelLayout(int64_t pf)
     // U/V and Y (UYVY), alternating U and V from pixel to pixel.
     case pfnc::YUV422_8:      return layout(2, PixelDepth::UInt8, "YUV422_8");
     case pfnc::YUV422_8_UYVY: return layout(2, PixelDepth::UInt8, "YUV422_8_UYVY");
+    case pfnc::PolarMono8:    return layout(4, PixelDepth::UInt8, "PolarMono8");
+    case pfnc::PolarMono10:   return layout(4, PixelDepth::UInt16, "PolarMono10");
+    case pfnc::PolarMono12:   return layout(4, PixelDepth::UInt16, "PolarMono12");
     default:
         if (pf >= pfnc::BayerGR10Packed && pf <= pfnc::BayerBG12Packed)
         {
             return unsupported("Bayer*Packed");
         }
         return unsupported("unknown");
+    }
+}
+
+int64_t polarPixelFormat(int64_t mono)
+{
+    switch (mono)
+    {
+    case pfnc::Mono8:  return pfnc::PolarMono8;
+    case pfnc::Mono10: return pfnc::PolarMono10;
+    case pfnc::Mono12: return pfnc::PolarMono12;
+    default:           return 0;
     }
 }
 
@@ -388,10 +402,20 @@ void CameraBase::stopLocked()
 
 void CameraBase::deliverFrame(const void* data, uint64_t nbytes)
 {
+    if (data != nullptr)
+    {
+        deliverFrame(nbytes, [data, nbytes](void* slot) {
+            std::memcpy(slot, data, static_cast<size_t>(nbytes));
+        });
+    }
+}
+
+void CameraBase::deliverFrame(uint64_t nbytes, const FrameCopy& copy)
+{
     const int64_t tsBefore = monotonicNs();
     m_inFlight.fetch_add(1);
     RingBuffer* rb = m_active.load();
-    if (rb != nullptr && data != nullptr)
+    if (rb != nullptr)
     {
         if (nbytes != rb->frameBytes())
         {
@@ -407,7 +431,7 @@ void CameraBase::deliverFrame(const void* data, uint64_t nbytes)
             RingBuffer::WriteHandle w;
             if (rb->beginWrite(w, tsBefore))
             {
-                std::memcpy(w.data(), data, static_cast<size_t>(nbytes));   // the one copy
+                copy(w.data());   // the one copy
                 rb->commitWrite(w, nbytes);
             }
             else

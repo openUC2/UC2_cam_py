@@ -42,6 +42,8 @@ def test_session_info_describes_the_recording(camera) -> None:
     assert "temperature_c" in settings and "temperature_setpoint_c" in settings
     assert settings["temperature_setpoint_c"] == camera.temperature_setpoint_c
     assert "pixel_pitch_um" in settings
+    angles = camera.polarization_angles_deg
+    assert settings["polarization_angles_deg"] == (None if angles is None else list(angles))
 
     img = camera.get_last_image()
     assert abs(meta.wall_time_ns(img.time_ns) - time.time_ns()) < 60e9

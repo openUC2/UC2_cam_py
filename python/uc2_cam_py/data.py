@@ -29,8 +29,9 @@ class ImgData:
 
     ``data`` is a **zero-copy, read-only** numpy view onto the ring slot, always
     three-dimensional: shape ``(H, W, C)`` with C = 1 (mono, raw Bayer), 2 (raw
-    YUV 4:2:2 of a V4L2 camera: Y and U/V for YUYV) or 3 (RGB/BGR), dtype
-    ``uint8`` or ``uint16``. ``data[..., 0]`` is the 2D view of
+    YUV 4:2:2 of a V4L2 camera: Y and U/V for YUYV), 3 (RGB/BGR) or 4 (a
+    polarization camera: one channel per angle, see
+    ``Camera.polarization_angles_deg``), dtype ``uint8`` or ``uint16``. ``data[..., 0]`` is the 2D view of
     a single channel, again without a copy. The view keeps the buffer memory
     alive, also after the camera was closed. By default the camera does not
     recycle the slot while you hold the image, for at most ``wait_timeout_ms``
@@ -105,11 +106,13 @@ class ImgData:
                 0..65535 for uint16 data of unknown format.
             channels: Which source channels are shown. ``k``: grey from channel k.
                 ``(r, g, b)``: channel indices for R, G, B, None for black. None:
-                by the pixel format (BGR8 is swapped to RGB, YUV becomes colour),
+                by the pixel format (BGR8 is swapped to RGB, YUV becomes colour,
+                polarization images become grey, the mean of their four channels),
                 otherwise grey from channel 0 for one or two channels and channels
                 0, 1, 2 for three or more. Not allowed for Bayer formats; for YUV
                 formats only ``0``: the luma Y as grey.
-            pixel_format: E.g. ``"Mono12"``, ``"BayerRG8"``, ``"BGR8"``, ``"YUV422_8"``. None: the
+            pixel_format: E.g. ``"Mono12"``, ``"BayerRG8"``, ``"BGR8"``, ``"YUV422_8"``,
+                ``"PolarMono8"``. None: the
                 format of the camera session the image comes from; for an
                 ``ImgData`` not read from a camera, it follows from dtype and
                 channel count. An unknown name is logged as a warning (once) and
@@ -200,7 +203,7 @@ class ImgData:
 
 @dataclass(frozen=True)
 class _PixelFormat:
-    layout: str                        #: "channels", "bayer_rg|gr|gb|bg" or "yuv422_yuyv|uyvy"
+    layout: str                        #: "channels", "mean", "bayer_rg|gr|gb|bg" or "yuv422_yuyv|uyvy"
     bits: int                          #: significant bits per sample
     channels: int                      #: samples per pixel
     channel_map: tuple[int, int, int]  #: default source channel of R, G, B
@@ -208,7 +211,7 @@ class _PixelFormat:
 
 _FORMAT_RE = re.compile(
     r"Mono(?P<mono>8|10|12|16)|Bayer(?P<bayer>RG|GR|GB|BG)(?P<bbits>8|10|12|16)|(?P<rgb>RGB|BGR)8"
-    r"|(?P<yuv>YUV422_8(?P<uyvy>_UYVY)?)"
+    r"|(?P<yuv>YUV422_8(?P<uyvy>_UYVY)?)|PolarMono(?P<polar>8|10|12)"
 )
 
 
@@ -225,6 +228,8 @@ def _parse_pixel_format(name: str) -> _PixelFormat | None:
     if m["yuv"]:
         # channel_map: where Y sits, for channels=0 (luma only).
         return _PixelFormat("yuv422_uyvy", 8, 2, (1, 1, 1)) if m["uyvy"] else _PixelFormat("yuv422_yuyv", 8, 2, (0, 0, 0))
+    if m["polar"]:
+        return _PixelFormat("mean", int(m["polar"]), 4, (0, 0, 0))   # grey: the mean over the angles
     return _PixelFormat("channels", 8, 3, (0, 1, 2) if m["rgb"] == "RGB" else (2, 1, 0))
 
 
@@ -271,6 +276,10 @@ def _layout_and_map(channels: Any, nch: int, fmt: _PixelFormat | None) -> tuple[
         if _is_int(channels) and channels == 0:
             return "channels", fmt.channel_map   # luma only: grey from the Y channel
         raise ValueError("for a YUV 4:2:2 format, channels must be None (colour) or 0 (luma)")
+    if fmt is not None and fmt.layout == "mean":
+        if channels is None:
+            return "mean", (0, 0, 0)        # the map is not used
+        return "channels", _channel_map(channels, nch, None)
     return (fmt.layout if fmt is not None else "channels"), _channel_map(channels, nch, fmt)
 
 
@@ -338,7 +347,7 @@ class ImgMetaData:
         header_bytes: Size of the session header in bytes.
         width: Image width in pixels (after ROI and binning).
         height: Image height in pixels.
-        channels: Channels per pixel (1 or 3).
+        channels: Channels per pixel (1, 2, 3 or 4, see :class:`ImgData`).
         depth: Bytes per sample (1 = uint8, 2 = uint16).
         frame_bytes: Bytes of one image (width * height * channels * depth).
         slot_count: Number of ring-buffer slots.

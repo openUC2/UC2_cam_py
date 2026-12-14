@@ -233,6 +233,58 @@ TEST_CASE("convertToRgba: the channel map picks, swaps and blanks channels", "[c
     }
 }
 
+TEST_CASE("convertToRgba: the mean layout shows the mean of all channels as grey", "[convert][polar]")
+{
+    const bool scalar = GENERATE(false, true);
+    const uint8_t px8[2 * 4] = { 0, 100, 200, 100,   255, 255, 255, 255 };
+    RgbaJob j = makeJob(px8, PixelDepth::UInt8, 2, 1, 4, 2, 1, scalar);
+    j.layout  = ColorLayout::Mean;
+    setMap(j, -1, 7, 99);   // not used
+    auto out = convert(j);
+    CHECK(px(out, 0).r == 100);
+    CHECK(px(out, 0).g == 100);
+    CHECK(px(out, 0).b == 100);
+    CHECK(px(out, 0).a == 255);
+    CHECK(px(out, 1).r == 255);
+
+    const uint16_t px16[2 * 4] = { 0, 1023, 1023, 2046,   4095, 4095, 4095, 4095 };
+    j         = makeJob(px16, PixelDepth::UInt16, 2, 1, 4, 2, 1, scalar);
+    j.layout  = ColorLayout::Mean;
+    j.lo      = 0.0;
+    j.hi      = 4095.0;
+    out = convert(j);
+    CHECK(px(out, 0).r == 64);    // 1023 / 4095 * 255 = 63.7
+    CHECK(px(out, 1).r == 255);
+
+    const uint8_t px3[3] = { 30, 60, 90 };   // any channel count
+    j        = makeJob(px3, PixelDepth::UInt8, 1, 1, 3, 1, 1, scalar);
+    j.layout = ColorLayout::Mean;
+    CHECK(px(convert(j), 0).g == 60);
+}
+
+TEST_CASE("convertToRgba: the mean layout gives the same image with SIMD and scalar kernels", "[convert][polar][simd]")
+{
+    std::mt19937 rng(7);
+    const uint32_t w = 131, h = 37;
+    const auto src8  = randomSamples<uint8_t>(static_cast<size_t>(w) * h * 4, 255, rng);
+    const auto src16 = randomSamples<uint16_t>(static_cast<size_t>(w) * h * 4, 65535, rng);
+    for (const uint32_t ow : { 131u, 50u, 300u })
+    {
+        for (const bool wide : { false, true })
+        {
+            CAPTURE(ow, wide);
+            const void*      src   = wide ? static_cast<const void*>(src16.data()) : src8.data();
+            const PixelDepth depth = wide ? PixelDepth::UInt16 : PixelDepth::UInt8;
+            RgbaJob a = makeJob(src, depth, w, h, 4, ow, 20, false);
+            a.layout  = ColorLayout::Mean;
+            a.hi      = wide ? 65535.0 : 255.0;
+            RgbaJob b     = a;
+            b.forceScalar = true;
+            CHECK(convert(a) == convert(b));
+        }
+    }
+}
+
 TEST_CASE("convertToRgba: shrinking by 2 and 4 gives the block means", "[convert]")
 {
     const bool     scalar = GENERATE(false, true);

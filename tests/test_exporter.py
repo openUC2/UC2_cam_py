@@ -215,6 +215,24 @@ def test_rgb_recordings_keep_their_three_samples(tmp_path) -> None:
         assert pixels.find("ome:Channel", OME).get("SamplesPerPixel") == "3"
 
 
+def test_a_polarization_recording_keeps_its_four_channels(open_camera) -> None:
+    path, meta = _record(open_camera, frames=4, pixel_format="PolarMono12")
+    assert (meta.width, meta.height, meta.channels) == (200, 100, 4)   # half the sensor
+    _, _, frames = _read_back(path)
+    with exporter.export_as_ome_tiff(path) as tif:
+        page = tif.pages[0]
+        assert page.photometric == tifffile.PHOTOMETRIC.MINISBLACK
+        assert page.samplesperpixel == 4
+        assert page.shape == (100, 200, 4)
+        assert np.array_equal(np.stack([p.asarray() for p in tif.pages]), np.stack(frames))
+        root = ET.fromstring(tif.ome_metadata)
+        pixels = root.find("ome:Image/ome:Pixels", OME)
+        assert (pixels.get("SizeC"), pixels.get("Type")) == ("4", "uint16")
+        assert float(pixels.get("PhysicalSizeX")) == pytest.approx(5.86 * 2)   # 2 x 2 sensor pixels each
+        comment = json.loads(_annotation(root, "Annotation:Session")["comment"])
+        assert comment["polarization_angles_deg"] == [0, 45, 90, 135]
+
+
 def test_two_channel_recordings_are_grey_with_an_extra_sample_not_rgb(tmp_path) -> None:
     """Raw YUV 4:2:2 of a V4L2 camera: (H, W, 2). RGB needs three samples."""
     frames = np.random.default_rng(2).integers(0, 255, (3, 6, 4, 2), dtype=np.uint8)

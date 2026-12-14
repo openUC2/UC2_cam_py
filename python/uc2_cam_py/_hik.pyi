@@ -20,6 +20,16 @@ HAVE_MVS: bool
 #: or "the SDK in /opt/MVS does not fit this code: ..."; "" if it has one.
 MVS_MISSING_REASON: str
 
+#: True if the package was built with the Daheng Galaxy SDK, i.e. the camera process
+#: `uc2_cam_worker_daheng` exists.
+HAVE_DAHENG: bool
+
+#: Why the build has no Galaxy SDK; "" if it has one.
+DAHENG_MISSING_REASON: str
+
+#: Polarizer angle in degrees of the channels of a "PolarMono..." image: (0, 45, 90, 135).
+POLARIZATION_ANGLES_DEG: tuple[int, ...]
+
 #: True if the module was built with V4L2 cameras (USB webcams; Linux with
 #: linux/videodev2.h). Without it there is no `V4l2Camera` and `list_v4l2_devices()` is empty.
 HAVE_V4L2: bool
@@ -101,7 +111,7 @@ class ImageHandle:
 
     @property
     def array(self) -> np.ndarray:
-        """Read-only zero-copy view, (H, W) or (H, W, 3)."""
+        """Read-only zero-copy view, (H, W, C)."""
     @property
     def sequence(self) -> int: ...
     @property
@@ -141,8 +151,8 @@ def to_rgba(
 ) -> np.ndarray:
     """(out_height, out_width, 4) uint8 RGBA image of the C-contiguous (H, W, C) uint8/uint16 `src`.
 
-    Runs without the GIL. layout: ``"channels"``, ``"bayer_rg|gr|gb|bg"`` or
-    ``"yuv422_yuyv|uyvy"`` (two uint8 channels, even width); channel_map:
+    Runs without the GIL. layout: ``"channels"``, ``"mean"`` (grey from the mean of all
+    channels), ``"bayer_rg|gr|gb|bg"`` or ``"yuv422_yuyv|uyvy"`` (two uint8 channels, even width); channel_map:
     source channel shown as R, G, B (-1 = black); lo/hi are mapped to 0/255 unless
     auto_range; kernels="scalar" forces the scalar kernels (tests, timing). Use
     :meth:`uc2_cam_py.ImgData.to_rgba`. Raises TypeError (dtype) or ValueError.

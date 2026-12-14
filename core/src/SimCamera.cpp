@@ -1,5 +1,6 @@
 #include "SimCamera.h"
 
+#include "PolarMosaic.h"
 #include "SimPattern.h"
 #include "hikLog.h"
 
@@ -21,28 +22,81 @@ const double kMaxExpMs   = 1000.0;
 const double kMinRate    = 0.1;
 const double kMaxGainDb  = 24.0;
 
+/// What one frame shows; the same for every frame except spot and seed.
+struct Scene
+{
+    PixelDepth depth;
+    SensorRoi  roi;
+    uint32_t   binning;
+    double     fwhm;
+    double     peak;
+    double     offset;
+};
+
+/// The mosaic a polarization sensor would deliver: every direction is an image
+/// of the spot of its own (one sample per 2 x 2 block, dimmed by its polarizer),
+/// written to its place in the blocks.
+template <typename T>
+void renderPolarMosaic(const Scene& s, const sim::SpotPosition& spot, uint64_t seed, std::vector<T>& plane,
+                       T* mosaic)
+{
+    const size_t width  = static_cast<size_t>(s.roi.width);
+    const size_t height = static_cast<size_t>(s.roi.height);
+    plane.resize((width / 2) * (height / 2));
+    for (size_t block = 0; block < 4; ++block)
+    {
+        const size_t row   = block / 2;
+        const size_t col   = block % 2;
+        const double share = SimCamera::polarTransmission(kPolarPatternDeg[row][col]);
+        sim::renderNoisySpot(plane.data(), s.depth, s.roi, 2, spot, s.fwhm, s.peak * share, s.offset * share,
+                             4 * seed + block);
+        for (size_t y = 0; y < height / 2; ++y)
+        {
+            for (size_t x = 0; x < width / 2; ++x)
+            {
+                mosaic[(2 * y + row) * width + 2 * x + col] = plane[y * (width / 2) + x];
+            }
+        }
+    }
+}
+
 } // namespace
 
 const char* const SimCamera::kModel = "UC2-SIM";
+const char* const SimCamera::kPixelFormats = "'Mono8', 'Mono16', 'PolarMono8' or 'PolarMono12'";
 
 bool SimCamera::pixelFormatByName(const std::string& name, int64_t& pfncCode)
 {
     if (name == "Mono8")  { pfncCode = pfnc::Mono8;  return true; }
     if (name == "Mono16") { pfncCode = pfnc::Mono16; return true; }
+    if (name == "PolarMono8")  { pfncCode = pfnc::PolarMono8;  return true; }
+    if (name == "PolarMono12") { pfncCode = pfnc::PolarMono12; return true; }
     return false;
+}
+
+double SimCamera::polarTransmission(double angleDeg)
+{
+    const double pi = std::acos(-1.0);
+    const double c  = std::cos(2.0 * (angleDeg - kPolarAoLPDeg) * pi / 180.0);
+    return (1.0 + kPolarDoLP * c) / (1.0 + kPolarDoLP);
 }
 
 SimCamera::SimCamera(const Options& opt)
     : CameraBase("Simulated", kModel, opt.serial, opt.connectionType, 0)
     , m_opt(opt)
 {
-    if (opt.pixelFormat != pfnc::Mono8 && opt.pixelFormat != pfnc::Mono16)
+    if (opt.pixelFormat != pfnc::Mono8 && opt.pixelFormat != pfnc::Mono16
+        && opt.pixelFormat != pfnc::PolarMono8 && opt.pixelFormat != pfnc::PolarMono12)
     {
-        throw std::invalid_argument("SimCamera: pixel format must be Mono8 or Mono16");
+        throw std::invalid_argument(std::string("SimCamera: pixel format must be ") + kPixelFormats);
     }
     if (opt.sensorWidth < kMinWidth || opt.sensorHeight < kMinHeight)
     {
         throw std::invalid_argument("SimCamera: sensor too small");
+    }
+    if (polar() && (opt.sensorWidth % 2 != 0 || opt.sensorHeight % 2 != 0))
+    {
+        throw std::invalid_argument("SimCamera: a polarization sensor needs an even width and height");
     }
     m_frameRate  = clampValue(opt.frameRate, kMinRate, kMaxRate);
     m_roi.width  = opt.sensorWidth;
@@ -66,6 +120,11 @@ sim::SpotPosition SimCamera::spotPositionFor(uint64_t sequence) const
 ValueRange SimCamera::exposureRangeMs() { return ValueRange{ true, kMinExpMs, kMaxExpMs }; }
 ValueRange SimCamera::frameRateRange()  { return ValueRange{ true, kMinRate, kMaxRate }; }
 ValueRange SimCamera::gainRangeDb()     { return ValueRange{ true, 0.0, kMaxGainDb }; }
+
+std::vector<uint32_t> SimCamera::binningValues()
+{
+    return polar() ? std::vector<uint32_t>{ 1 } : std::vector<uint32_t>{ 1, 2, 4 };
+}
 
 bool SimCamera::getExposureMs(double& ms)
 {
@@ -112,8 +171,9 @@ bool SimCamera::getSensorSize(int64_t& width, int64_t& height)
 bool SimCamera::getImageSize(int64_t& width, int64_t& height)
 {
     std::lock_guard<std::mutex> lk(m_stateMtx);
-    width  = m_roi.width / m_binning;
-    height = m_roi.height / m_binning;
+    const int64_t pixel = polar() ? 2 : m_binning;   // sensor pixels per image pixel, along one axis
+    width  = m_roi.width / pixel;
+    height = m_roi.height / pixel;
     return true;
 }
 
@@ -251,7 +311,7 @@ bool SimCamera::getTemperatureReached(bool& reached)
 bool SimCamera::doSetBinning(uint32_t factor)
 {
     std::lock_guard<std::mutex> lk(m_stateMtx);
-    const uint32_t b = nearestBinning(factor, { 1, 2, 4 });
+    const uint32_t b = nearestBinning(factor, binningValues());
     // Keep the ROI on the grid of the new binning (like real firmware does).
     SensorRoi d = toBinned(m_roi, b);
     const int64_t maxW = m_opt.sensorWidth / b;
@@ -328,34 +388,53 @@ void SimCamera::doClose()
 
 void SimCamera::run()
 {
-    SensorRoi roi;
-    uint32_t  binning = 1;
+    Scene scene{};
     {
         std::lock_guard<std::mutex> lk(m_stateMtx);
-        roi     = m_roi;
-        binning = m_binning;
+        scene.roi     = m_roi;
+        scene.binning = m_binning;
     }
-    const PixelLayout lay    = pixelLayout(m_opt.pixelFormat);
-    const uint64_t    bytes  = static_cast<uint64_t>(roi.width / binning) * (roi.height / binning)
-                               * itemSize(lay.depth);
-    // Spot plus offset reach 59 400 (Mono16) or 198 (Mono8). The noise there
-    // (sigma 244 or 14) stays 25 or 4 sigma below the top of the range, so
-    // clipping is negligible.
-    const double      peak   = (lay.depth == PixelDepth::UInt16) ? 54000.0 : 180.0;
-    const double      offset = kOffsetRatio * peak;
+    scene.depth = pixelLayout(m_opt.pixelFormat).depth;
+    const uint64_t bytes = static_cast<uint64_t>(scene.roi.width / scene.binning)
+                           * (scene.roi.height / scene.binning) * itemSize(scene.depth);
+    // Spot plus offset reach 59 400 (Mono16), 3 712 (PolarMono12) or 198 (8 bit).
+    // The noise there (sigma 244, 61 or 14) stays 25, 6 or 4 sigma below the top
+    // of the range, so clipping is negligible.
+    scene.peak   = (scene.depth == PixelDepth::UInt8) ? 180.0 : polar() ? 54000.0 / 16 : 54000.0;
+    scene.offset = kOffsetRatio * scene.peak;
     // One third of a grid cell keeps the spot clear of the sensor edges, so its
     // centroid is exact; on the default 1920 x 1200 sensor that is 100 px.
-    const double      fwhm   = std::min(kMaxFwhmPx,
-                                        std::min(m_opt.sensorWidth / 5.0, m_opt.sensorHeight / 4.0) / 3.0);
+    scene.fwhm = std::min(kMaxFwhmPx, std::min(m_opt.sensorWidth / 5.0, m_opt.sensorHeight / 4.0) / 3.0);
     std::vector<uint8_t> frame(static_cast<size_t>(bytes));
+    std::vector<uint8_t>  plane8;    // one direction of a polarization mosaic
+    std::vector<uint16_t> plane16;
 
     auto next = std::chrono::steady_clock::now();
     for (uint64_t k = 0;; ++k)
     {
         // Seeded with the frame number: a session always produces the same images.
-        sim::renderNoisySpot(frame.data(), lay.depth, roi, binning, spotPositionFor(k), fwhm, peak,
-                             offset, k);
-        deliverFrame(frame.data(), bytes);
+        const sim::SpotPosition spot = spotPositionFor(k);
+        if (polar())
+        {
+            if (scene.depth == PixelDepth::UInt8)
+            {
+                renderPolarMosaic(scene, spot, k, plane8, frame.data());
+            }
+            else
+            {
+                renderPolarMosaic(scene, spot, k, plane16, reinterpret_cast<uint16_t*>(frame.data()));
+            }
+            deliverFrame(bytes, [&scene, &frame](void* slot) {
+                splitPolarMosaic(frame.data(), static_cast<uint32_t>(scene.roi.width),
+                                 static_cast<uint32_t>(scene.roi.height), scene.depth, slot);
+            });
+        }
+        else
+        {
+            sim::renderNoisySpot(frame.data(), scene.depth, scene.roi, scene.binning, spot, scene.fwhm,
+                                 scene.peak, scene.offset, k);
+            deliverFrame(frame.data(), bytes);
+        }
 
         next += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double>(periodSeconds()));

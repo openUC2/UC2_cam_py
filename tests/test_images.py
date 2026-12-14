@@ -79,6 +79,26 @@ def test_data_is_always_three_dimensional(open_camera, separate_process, pixel_f
     assert not plane.flags.writeable
 
 
+@pytest.mark.parametrize("separate_process", [True, False], ids=["process", "in-process"])
+@pytest.mark.parametrize("pixel_format, dtype", [("PolarMono8", np.uint8), ("PolarMono12", np.uint16)])
+def test_a_polarization_camera_delivers_four_channels(open_camera, separate_process, pixel_format, dtype) -> None:
+    """Light polarized at 30 degrees, degree 0.5: what the four channels say must match, without a copy."""
+    cam = open_camera(start_on_init=True, pixel_format=pixel_format, separate_process=separate_process)
+    wait_for_frames(cam, 1)
+    cam.stop()
+    data = cam.get_last_image().data
+    assert cam.polarization_angles_deg == (0, 45, 90, 135)
+    assert cam.image_size == (200, 100) and cam.pixel_count == (400, 200)
+    assert data.shape == (100, 200, 4) and data.dtype == dtype
+    assert not data.flags.writeable and not data.flags.owndata
+    assert np.shares_memory(data[..., 2], data)
+
+    i0, i45, i90, i135 = data.reshape(-1, 4).mean(axis=0)
+    s0, s1, s2 = (i0 + i45 + i90 + i135) / 2, i0 - i90, i45 - i135
+    assert np.degrees(0.5 * np.arctan2(s2, s1)) == pytest.approx(30, abs=2)
+    assert np.hypot(s1, s2) / s0 == pytest.approx(0.5, abs=0.05)
+
+
 def test_view_is_zero_copy_and_read_only(sim_camera) -> None:
     sim_camera.start()
     wait_for_frames(sim_camera, 2)

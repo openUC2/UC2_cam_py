@@ -40,8 +40,12 @@ class SimulatedCamera(Camera):
     """Camera of the vendor "Simulated".
 
     Vendor options of :func:`uc2_cam_py.create_camera`:
-        pixel_format: ``"Mono16"`` (default) or ``"Mono8"``.
-        sensor_width, sensor_height: Sensor size (default 1920 x 1200).
+        pixel_format: ``"Mono16"`` (default), ``"Mono8"``, or that of a
+            polarization camera: ``"PolarMono8"``, ``"PolarMono12"``. The images
+            then have four channels and half the width and height of the sensor
+            region. The light is half polarized, at 30 degrees, and binning cannot be set.
+        sensor_width, sensor_height: Sensor size (default 1920 x 1200); even
+            for a polarization format.
         frame_rate: Initial frame rate in 1/s (default 10).
 
     Exposure and gain are accepted and reported, but do not change the image.

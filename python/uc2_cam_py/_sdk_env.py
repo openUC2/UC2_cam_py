@@ -10,6 +10,11 @@ without it the SDK uses ``/GenICam/xml/cache``. An MVS installer exports these
 variables system-wide pointing into /opt/MVS, so they are replaced: uc2_cam_py
 uses the SDK copy in its own package (``_mvs/``) and keeps the cache in the
 user's cache directory.
+
+The Galaxy SDK (Daheng) finds its files next to its own library and needs no
+variable for them. It also keeps its cache there (``<hash>.cache``, about 40 KB
+per camera model), which cannot be moved; if the directory is not writable, it
+works without one, and opening a camera takes about a second longer.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ from . import _hik
 
 
 def cache_dir() -> Path:
-    """Directory that holds the SDK's GenICam XML cache."""
+    """Directory that holds the MVS SDK's GenICam XML cache."""
     base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
     return Path(base) / "uc2_cam_py"
 
@@ -46,3 +51,9 @@ def mvs_environment() -> dict[str, str]:
         env["MVCAM_COMMON_RUNENV"] = str(root / "lib")
         env["MVCAM_GENICAM_CLPROTOCOL"] = str(root / "lib" / "CLProtocol")
     return env
+
+
+def daheng_environment() -> dict[str, str]:
+    """Variables for a process that loads the Galaxy SDK."""
+    # Its logging library otherwise writes "log4cplus:ERROR No appenders ..." to stderr.
+    return {"LOG4CPLUS_LOGLOG_QUIETMODE": "1"}

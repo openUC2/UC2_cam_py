@@ -3,13 +3,16 @@
 Lists every camera that can be opened (all vendors, see
 :func:`uc2_cam_py.list_cameras`), opens the one whose index is typed in and
 shows each new image in the debug window as soon as it is in the ring buffer.
-Nothing is written to disk. Stops on Enter, Ctrl+C or when the window is closed.
+Nothing is written to disk. Stops on Enter, Ctrl+C or when the window is closed;
+also, with exit code 1, when the camera is lost (e.g. unplugged).
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import select
+import sys
 import threading
 
 import uc2_cam_py
@@ -43,6 +46,13 @@ def _enter_pressed() -> threading.Event:
     pressed = threading.Event()
 
     def read() -> None:
+        # Wait first, then read: a thread that is blocked in input() holds the lock
+        # of C's stdin, and exit() waits for that lock, so the program would hang at
+        # its end until Enter is pressed after all.
+        try:
+            select.select([sys.stdin], [], [])
+        except (OSError, TypeError, ValueError):
+            pass   # no real stdin (closed, or replaced): input() copes
         try:
             input()
         except EOFError:
@@ -92,6 +102,9 @@ def main() -> int:
             while not pressed.wait(0.2):
                 if window is not None and window.opened and not window.is_open:
                     break   # closed by the user
+                if not cam.is_recording:   # nothing here stops it: the camera is gone, the log says why
+                    print("The camera stopped delivering images - live view ended.")
+                    return 1
         except KeyboardInterrupt:
             pass
     return 0

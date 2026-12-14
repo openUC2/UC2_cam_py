@@ -71,10 +71,19 @@ def test_pixel_geometry(camera) -> None:
 
 def test_identity_properties(camera) -> None:
     assert camera.connection_type in CONNECTION_TYPES
-    assert camera.vendor in ("Simulated", "HikRobot", "V4L2")
+    assert camera.vendor in ("Simulated", "HikRobot", "Daheng", "V4L2")
     assert isinstance(camera.serial, str) and camera.serial
     assert isinstance(camera.index, int) and camera.index >= 0
     assert camera.buffer_size == BUFFER
+
+
+def test_polarization_angles_follow_the_pixel_format(camera) -> None:
+    angles = camera.polarization_angles_deg
+    if camera.pixel_format.startswith("PolarMono"):
+        assert angles == (0, 45, 90, 135)
+        assert camera.can_set_binning is False          # it would mix the angles
+    else:
+        assert angles is None
 
 
 def test_is_recording_follows_start_and_stop(camera) -> None:

@@ -28,6 +28,7 @@
 #include "DeviceSummary.h"
 #include "ImageConvert.h"
 #include "ImageWindow.h"
+#include "PolarMosaic.h"
 #include "RemoteCamera.h"
 #include "SimCamera.h"
 #include "UC2Version.h"
@@ -43,6 +44,12 @@
 #endif
 #ifndef HIK_MVS_MISSING_REASON
 #define HIK_MVS_MISSING_REASON ""
+#endif
+#ifndef HIK_HAVE_DAHENG          // the same for Daheng
+#define HIK_HAVE_DAHENG 0
+#endif
+#ifndef HIK_DAHENG_MISSING_REASON
+#define HIK_DAHENG_MISSING_REASON ""
 #endif
 
 namespace py = pybind11;
@@ -148,8 +155,9 @@ hik::ColorLayout colorLayoutByName(const std::string& name)
     if (name == "bayer_bg") { return hik::ColorLayout::BayerBG; }
     if (name == "yuv422_yuyv") { return hik::ColorLayout::Yuv422Yuyv; }
     if (name == "yuv422_uyvy") { return hik::ColorLayout::Yuv422Uyvy; }
+    if (name == "mean")        { return hik::ColorLayout::Mean; }
     throw std::invalid_argument(
-        "to_rgba: layout must be 'channels', 'bayer_rg|gr|gb|bg' or 'yuv422_yuyv|uyvy'");
+        "to_rgba: layout must be 'channels', 'mean', 'bayer_rg|gr|gb|bg' or 'yuv422_yuyv|uyvy'");
 }
 
 uint32_t dimension(py::ssize_t n, const char* what)
@@ -286,7 +294,8 @@ int64_t simPixelFormat(const std::string& name)
     int64_t code = 0;
     if (!hik::SimCamera::pixelFormatByName(name, code))
     {
-        throw std::invalid_argument("SimCamera: pixel_format must be 'Mono8' or 'Mono16'");
+        throw std::invalid_argument(std::string("SimCamera: pixel_format must be ")
+                                    + hik::SimCamera::kPixelFormats);
     }
     return code;
 }
@@ -497,6 +506,12 @@ PYBIND11_MODULE(_hik, m)
     // HAVE_MVS. Keep it that way for every other SDK.
     m.attr("HAVE_MVS") = static_cast<bool>(HIK_HAVE_MVS);
     m.attr("MVS_MISSING_REASON") = std::string(HIK_MVS_MISSING_REASON);   // "" with the SDK
+    // Daheng: the same for the Galaxy SDK and uc2_cam_worker_daheng.
+    m.attr("HAVE_DAHENG") = static_cast<bool>(HIK_HAVE_DAHENG);
+    m.attr("DAHENG_MISSING_REASON") = std::string(HIK_DAHENG_MISSING_REASON);
+    // Angles of the channels of a PolarMono* image (PolarMosaic.h).
+    m.attr("POLARIZATION_ANGLES_DEG") = py::make_tuple(hik::kPolarAnglesDeg[0], hik::kPolarAnglesDeg[1],
+                                                       hik::kPolarAnglesDeg[2], hik::kPolarAnglesDeg[3]);
     // V4L2 cameras (USB webcams): built wherever linux/videodev2.h is there.
     m.attr("HAVE_V4L2") = static_cast<bool>(HIK_HAVE_V4L2);
 
@@ -637,7 +652,7 @@ PYBIND11_MODULE(_hik, m)
         "One pinned ring-buffer slot. Its `array` is a zero-copy, read-only view;\n"
         "handle and array keep the ring memory alive (even after the camera closed).")
         .def_property_readonly("array", &imageArray,
-            "numpy.ndarray: Read-only view of the pixels, (H, W) or (H, W, 3).")
+            "numpy.ndarray: Read-only view of the pixels, (H, W, C).")
         .def_property_readonly("sequence", [](const ImageRef& r) { return r.img.handle.sequence(); },
             "int: Global frame index within the session.")
         .def_property_readonly("slot", [](const ImageRef& r) { return r.img.handle.slot(); },
@@ -670,7 +685,7 @@ PYBIND11_MODULE(_hik, m)
           py::arg("auto_range"), py::arg("kernels") = std::string("auto"),
           "numpy.ndarray: (out_height, out_width, 4) uint8 RGBA image of the C-contiguous\n"
           "(H, W, C) uint8/uint16 array `src` (hik::convertToRgba, without the GIL).\n"
-          "layout: 'channels', 'bayer_rg|gr|gb|bg' or 'yuv422_yuyv|uyvy'; channel_map: source\n"
+          "layout: 'channels', 'mean', 'bayer_rg|gr|gb|bg' or 'yuv422_yuyv|uyvy'; channel_map: source\n"
           "channel of R, G, B\n"
           "(-1 = black); lo/hi: mapped to 0/255 unless auto_range; kernels='scalar' forces\n"
           "the scalar kernels (tests, timing). ValueError for an invalid job.");

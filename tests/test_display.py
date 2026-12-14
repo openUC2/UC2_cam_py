@@ -68,6 +68,12 @@ def test_to_display_shows_one_channel_like_a_2d_image() -> None:
     assert np.array_equal(to_display(plane[..., np.newaxis], 960, 600), to_display(plane, 960, 600))
 
 
+def test_to_display_shows_the_mean_of_the_polarization_channels() -> None:
+    plane = np.tile(np.arange(64, dtype=np.uint16) * 4, (8, 1))
+    polar = np.stack([plane, plane + 100, plane, plane + 100], axis=-1)
+    assert np.array_equal(to_display(polar, 100, 100), to_display(plane, 100, 100))   # stretched to 0..255
+
+
 def test_to_display_shows_the_luma_of_raw_yuv() -> None:
     """Raw YUV 4:2:2 is (H, W, 2): the window shows Y, not its mean with the chroma."""
     y = np.tile((np.arange(64) * 3).astype(np.uint8), (8, 1))
@@ -178,6 +184,13 @@ def test_debug_window_shows_the_hikrobot_camera(open_camera) -> None:
     if not hik_camera_connected():
         pytest.skip("no HikRobot camera connected")
     cam = open_camera("HikRobot", debug_window=True)
+    assert _live_view(cam) >= 3
+
+
+@pytest.mark.display
+@pytest.mark.hardware
+def test_debug_window_shows_the_daheng_camera(open_camera) -> None:
+    cam = open_camera("Daheng", debug_window=True)
     assert _live_view(cam) >= 3
 
 

@@ -14,7 +14,8 @@ Jeder Punkt hat einen **Befehl**, das **erwartete** Ergebnis und was bei einer A
 zu tun ist. Am Ende steht die [Ergebnistabelle](#13-ergebnis) zum Ausfüllen und Zurückmelden.
 
 **Zeitbedarf:** etwa eine Stunde, das meiste davon Kompilieren. Die Hardware-Schritte in §9
-brauchen eine HikRobot-Kamera, die in §12 eine USB-Webcam; ohne Kamera fallen sie weg.
+brauchen eine HikRobot-Kamera, die in §9.1 eine Daheng-Kamera und die in §12 eine USB-Webcam; ohne
+Kamera fallen sie weg.
 
 ---
 
@@ -46,6 +47,7 @@ od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current   # 5000
   - Der Standard-Kernel des Pi 5 (`kernel_2712.img`) nutzt 16-KB-Seiten, `kernel8.img` 4-KB-Seiten.
   - Bauen und Testen funktionieren mit beiden. Nur TSan und valgrind brauchen 4 KB (§8,
     [Tooling.md §7](Tooling.md#7-raspberry-pi-5)).
+  - **Daheng-Kameras brauchen 4 KB**, siehe §9.1.
   - Den Wert für die Ergebnistabelle notieren.
 - **Sonst:** `armhf` bei `dpkg` heißt 32-Bit-Userland, auch wenn der Kernel 64-Bit ist. Das wird
   nicht unterstützt: Raspberry Pi OS **64-Bit** installieren.
@@ -54,7 +56,7 @@ od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current   # 5000
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake ninja-build git libx11-dev python3-dev
+sudo apt install build-essential cmake ninja-build git libx11-dev python3-dev libgomp1
 curl -LsSf https://astral.sh/uv/install.sh | sh     # danach eine neue Shell öffnen
 uv --version
 ```
@@ -67,25 +69,34 @@ uv --version
   `Cannot find the directory "/usr/include/python3.13"`. Unter Bookworm schadet das Paket nicht.
   - **Sonst**, wenn der Fehler schon aufgetreten ist: `sudo apt install python3-dev`, dann
     `rm -rf build/cp313-cp313-linux_aarch64` und `uv sync` erneut.
+- **`libgomp1`:** Das Galaxy-SDK für Daheng-Kameras braucht es. Mit `build-essential` ist es schon da.
 - **Optional, für §6 und §8:** `sudo apt install stress-ng valgrind`.
 
-## 3. Quellcode und MVS-SDK
+## 3. Quellcode und Kamera-SDKs
 
 ```bash
 git clone git@github.com:openUC2/UC2_cam_py.git
 cd UC2_cam_py
-git checkout v2.1.1             # oder der zu prüfende Commit
+git checkout main               # oder der zu prüfende Commit
 cp <Download-Ordner>/MVS-5.1.1_Linux_aarch64_20261016.zip External/hik/
+cp <Download-Ordner>/Galaxy_Linux-arm64_Gige-U3_2.4.2507.8231.zip External/daheng/
 uv run fetch_mvs
-ls External/hik/MVS/lib/aarch64/libMvCameraControl.so*
+uv run fetch_daheng
+ls External/hik/MVS/lib/aarch64/libMvCameraControl.so* External/daheng/Galaxy/aarch64/lib/armv8
 ```
+
+Jedes der beiden SDKs ist optional. Wer nur HikRobot-Kameras hat, lässt die Daheng-Zeilen weg, und
+umgekehrt.
 
 - **Erwartet:**
   - `fetch_mvs` meldet `MVS-…_Linux_aarch64_….zip -> External/hik/MVS (aarch64)`.
   - Danach gibt es `External/hik/MVS/lib/aarch64/`.
-- **Hinweis zur Seitengröße:** Die aarch64-Bibliotheken des SDK 5.1.1 sind auf 64 KiB
-  ausgerichtet. Sie laden damit auch mit 16-KB-Seiten; am PC ist das mit `readelf -lW` für alle 27
-  Bibliotheken geprüft.
+  - `fetch_daheng` meldet `Galaxy_Linux-arm64_….zip -> External/daheng/Galaxy/aarch64`. Danach liegen
+    in `lib/armv8/` vier Dateien: `libgxiapi.so`, `liblog4cplus_gx.so`, `GxU3VTL.cti`, `GxGVTL.cti`.
+- **Hinweis zur Seitengröße:**
+  - **MVS:** Die aarch64-Bibliotheken des SDK 5.1.1 sind auf 64 KiB ausgerichtet. Sie laden damit
+    auch mit 16-KB-Seiten; am PC ist das mit `readelf -lW` für alle 27 Bibliotheken geprüft.
+  - **Galaxy:** `liblog4cplus_gx.so` passt nur zu 4-KB-Seiten (§9.1). Bauen geht trotzdem.
 - **Sonst:**
   - Meldet `fetch_mvs`, es gebe kein Paket: Der Dateiname muss unverändert
     `MVS-<Version>_Linux_aarch64_<Datum>.zip` lauten ([External/hik/README.md](../External/hik/README.md)).
@@ -96,15 +107,20 @@ ls External/hik/MVS/lib/aarch64/libMvCameraControl.so*
 
 ```bash
 uv sync
-uv run python -c "import uc2_cam_py as u; print(u.__version__, u._hik.HAVE_MVS, u.vendors())"
+uv run python -c "import uc2_cam_py as u; print(u.__version__, u._hik.HAVE_MVS, u._hik.HAVE_DAHENG, u.vendors())"
 ```
 
-- **Erwartet:** `2.1.1 True ['HikRobot', 'Simulated']` und keine ERROR-Zeile.
-- **Ohne SDK erwartet:** `2.1.1 False ['Simulated']` und eine ERROR-Zeile, die den Grund nennt.
+- **Erwartet mit beiden SDKs:** `3.0.0 True True ['Daheng', 'HikRobot', 'Simulated', 'V4L2']` und
+  keine ERROR-Zeile.
+- **Ohne MVS:** `HAVE_MVS` ist `False`, `'HikRobot'` fehlt in der Liste, und eine ERROR-Zeile nennt
+  den Grund.
+- **Ohne Galaxy:** `HAVE_DAHENG` ist `False` und `'Daheng'` fehlt. Eine ERROR-Zeile gibt es dafür
+  nicht.
 - **Sonst:**
   - Kompilierfehler: die Ausgabe von `uv sync -v` sichern.
-  - `HAVE_MVS` ist `False`, obwohl das SDK da ist:
-    `uv run python -c "import uc2_cam_py as u; print(u._hik.MVS_MISSING_REASON)"` nennt den Grund.
+  - `HAVE_MVS` oder `HAVE_DAHENG` ist `False`, obwohl das SDK da ist:
+    `uv run python -c "import uc2_cam_py as u; print(u._hik.MVS_MISSING_REASON, u._hik.DAHENG_MISSING_REASON)"`
+    nennt den Grund.
 
 ## 5. C++-Build und Tests (Debug)
 
@@ -113,8 +129,12 @@ uv run c_tests
 ```
 
 - **Erwartet:**
-  - Beim Konfigurieren meldet CMake `Using MVS library: …/External/hik/MVS/lib/aarch64/libMvCameraControl.so`.
-  - Am Ende steht `100% tests passed`. Die vier Hardware-Tests stehen ohne Kamera auf „Skipped“.
+  - Beim Konfigurieren meldet CMake `Using MVS library: …/External/hik/MVS/lib/aarch64/libMvCameraControl.so`
+    und `Using Galaxy SDK 2.4… : …/External/daheng/Galaxy/aarch64`.
+  - Am Ende steht `100% tests passed`. Die Hardware-Tests stehen ohne Kamera auf „Skipped“.
+  - **Mit Galaxy-SDK und 16-KB-Seiten** (Standardkernel des Pi 5) bricht schon der Build ab, sobald er
+    `hikcam_daheng_tests` zum Erstellen der Testliste startet. Dann entweder den 4-KB-Kernel nehmen
+    (§9.1) oder ohne Daheng bauen: `cmake --preset debug -DHIK_DAHENG=OFF`, danach `uv run c_tests`.
 - **Lock-freie Atomics:** Die `static_assert`s auf lock-freie 32- und 64-Bit-Atomics in
   `UC2_RingBuff.cpp` greifen schon beim Kompilieren. Läuft der Build durch, sind sie erfüllt.
 - **Neu konfiguriert:** Meldet `c_tests` `build/debug was configured with …, which no longer
@@ -418,6 +438,78 @@ EOF
 - **Vorschaufenster:** `uv run pytest -m display` am Desktop des Pi. Unter Wayland läuft das
   Fenster über XWayland.
 
+### 9.1 Mit Daheng-Kamera
+
+**Zuerst der 4-KB-Kernel.** Auf dem Pi 5 mit Standardkernel (16-KB-Seiten) findet das Paket keine
+Daheng-Kamera:
+
+- `liblog4cplus_gx.so` aus dem ARM-Paket 2.4 hat zwei Segmente, deren Lage in der Datei nur zu
+  4-KB-Seiten passt (`readelf -lW`: Offset 0x547000 zu Adresse 0x8c000, Offset 0x557000 zu 0x9c000).
+  Der Lader lehnt sie ab: `ELF load command address/offset not page-aligned`.
+- Das ist am PC aus der Datei geschlossen, nicht am Pi ausprobiert. Mit 4-KB-Seiten läuft das SDK: geprüft
+  in einem arm64-Container mit der echten Kamera. **Bitte einmal mit dem Standardkernel nachsehen** und
+  die Meldung notieren:
+
+  ```bash
+  getconf PAGESIZE                                                         # 16384
+  uv run python -c "import uc2_cam_py; print(uc2_cam_py.list_cameras())"   # WARNING mit dem Grund
+  ```
+
+- Danach `kernel=kernel8.img` eintragen und neu starten, wie in §8 beschrieben. HikRobot, Webcam und
+  Simulated laufen mit beiden Kerneln.
+
+**udev-Regel und USB-Speicher**, je Rechner einmal (README, „Daheng cameras are not found“). Der
+USB-Speicher ist derselbe Wert wie in §9; steht er dort schon in `cmdline.txt`, entfällt die letzte
+Zeile.
+
+```bash
+echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="2ba2", MODE="0666"' | sudo tee /etc/udev/rules.d/99-daheng-usb.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+echo 1000 | sudo tee /sys/module/usbcore/parameters/usbfs_memory_mb      # bis zum nächsten Neustart
+```
+
+Daheng liefert für den Speicher ein eigenes Skript (`set_usbfs_memory_size.sh`). Es ändert die
+GRUB-Konfiguration, und der Pi hat kein GRUB: hier also nicht verwenden. Die Kamera danach neu
+einstecken, an einen blauen Anschluss.
+
+```bash
+uv run python -c "import uc2_cam_py; print(uc2_cam_py.list_cameras())"   # Daheng mit Seriennummer
+uv run pytest -m hardware -k aheng
+uv run c_tests -R "Daheng"
+uv run main
+```
+
+**Verlustfreie Datenrate.** Am PC schafft die MER2-502-79U3M POL 78,8 Bilder/s ohne Verlust (395 MB/s).
+Was der Pi schafft, ist ungemessen. Je Grenze läuft die Kamera 30 s:
+
+```bash
+uv run python - <<'EOF'
+import logging, time, uc2_cam_py
+logging.basicConfig(level=logging.WARNING)
+for limit in (100, 200, 300, 350, 395):
+    with uc2_cam_py.create_camera(vendor="Daheng", store_image_data=False,
+                                  link_throughput_mb_per_s=limit) as cam:
+        cam.exposure_time_ms = 5
+        cam.start()
+        time.sleep(1)
+        first, t = cam.get_last_image().sequence, time.monotonic()
+        time.sleep(30)
+        last = cam.get_last_image().sequence
+        print(f"{limit} MB/s: {(last - first) / (time.monotonic() - t):.1f} Bilder/s")
+        cam.stop()                  # nennt die verlorenen Bilder der ganzen Aufnahme (WARNING)
+EOF
+```
+
+- **Erwartet:**
+  - Die Kamera steht mit Seriennummer in der Liste, Tests und Live-Bild laufen.
+  - Ohne Verlust am PC: 59,8 Bilder/s bei 300 MB/s und 78,8 bei 395. Auf dem Pi wahrscheinlich
+    weniger.
+- **Sonst:**
+  - WARNING `the camera dropped N frame(s)`: Die Datenrate ist für den Pi zu hoch. Die höchste Grenze
+    **ohne** diese Meldung notieren; mit ihr sollte die Kamera dort laufen.
+  - Keine Kamera, aber `lsusb -d 2ba2:` zeigt sie: Die udev-Regel fehlt oder wirkt erst nach dem
+    Neueinstecken.
+
 ## 10. OME-TIFF-Export
 
 ```bash
@@ -594,7 +686,7 @@ Systemdaten einsammeln:
 { date -I; tr -d '\0' </proc/device-tree/model; echo; . /etc/os-release; echo "$PRETTY_NAME"
   uname -r; getconf PAGESIZE; gcc --version | head -1; cmake --version | head -1
   vcgencmd pmic_read_adc EXT5V_V; od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current
-  git rev-parse --short HEAD; cat External/hik/MVS/VERSION; } 2>/dev/null
+  git rev-parse --short HEAD; cat External/hik/MVS/VERSION External/daheng/Galaxy/aarch64/VERSION; } 2>/dev/null
 ```
 
 Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
@@ -603,8 +695,8 @@ Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
 | § | Punkt | Ergebnis (ok / Fehler / übersprungen) | Bemerkung |
 |---|---|---|---|
 | 1 | System, Seitengröße, Netzteil (`max_current`) | | |
-| 3 | SDK `lib/aarch64` | | |
-| 4 | Import, `HAVE_MVS` | | |
+| 3 | SDKs: MVS `lib/aarch64`, Galaxy `lib/armv8` | | |
+| 4 | Import, `HAVE_MVS`, `HAVE_DAHENG` | | |
 | 5 | `uv run c_tests` | | |
 | 6 | Speicherordnung, 200 Runden | | |
 | 6 | dasselbe unter Last | | |
@@ -616,6 +708,9 @@ Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
 | 9 | Hardware-Tests (Python, C++) | | |
 | 9 | Aufnahme: Auflösung, Bildrate, `dropped` | | |
 | 9 | Vorschaufenster | | |
+| 9.1 | Daheng mit Standardkernel: Meldung | | |
+| 9.1 | Daheng mit `kernel8.img`: Liste, Tests, Live-Bild | | |
+| 9.1 | Daheng: höchste Datenrate ohne Verlust, Bilder/s | | |
 | 10 | OME-TIFF-Export | | |
 | 11 | `CharacterizePerformance.py`: SD-Karte, SSD, langer Lauf, `to_rgba` | | |
 | 12 | Webcam: Liste, `--list`, `py_tests -m v4l2`, C++ `[v4l2]`, Aufnahme | | |

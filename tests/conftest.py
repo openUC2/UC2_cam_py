@@ -2,9 +2,10 @@
 
 Most interface tests run through the ``camera`` fixture: the simulated camera
 in its own process (the default) and in this process (``separate_process=False``),
-a HikRobot camera in its own process, and a V4L2 webcam in both, only with a
-connected camera (marked ``hardware``, the webcam also ``v4l2``; skipped
-otherwise). The webcam is ``UC2_V4L2_DEVICE``, else the first one found. Run:
+once more as a polarization camera with four channels, a HikRobot and a Daheng
+camera in their own process (Daheng also with the raw mosaic), and a V4L2 webcam
+in both, only with a connected camera (marked ``hardware``, the webcam also
+``v4l2``; skipped otherwise). The webcam is ``UC2_V4L2_DEVICE``, else the first one found. Run:
 
     uv run pytest -m "not hardware"          # everything without a camera
     uv run pytest -m hardware                # the same checks on a real camera
@@ -78,9 +79,17 @@ def hik_camera_connected() -> bool:
     return bool(hik_cameras())
 
 
+def daheng_cameras() -> list[uc2_cam_py.CameraInfo]:
+    """The connected Daheng cameras, in the order of ``create_camera(index=...)``."""
+    return [c for c in uc2_cam_py.list_cameras() if c.vendor == "Daheng"]
+
+
 def channels_of(camera: uc2_cam_py.Camera) -> int:
-    """Samples per pixel of the camera's images: 2 for raw YUV 4:2:2, 3 for RGB/BGR, else 1."""
+    """Samples per pixel of the camera's images: 2 for raw YUV 4:2:2, 3 for RGB/BGR, 4 for the
+    channels of a polarization camera, else 1."""
     fmt = camera.pixel_format
+    if fmt.startswith("PolarMono"):
+        return 4
     return 2 if fmt.startswith("YUV422") else 3 if fmt in ("RGB8", "BGR8") else 1
 
 
@@ -136,6 +145,27 @@ def _open(vendor: str, logger: RecordingLogger, recording_dir: Path, **kwargs) -
     return uc2_cam_py.create_camera(vendor=vendor, logger=logger, **options)
 
 
+def _open_daheng(logger: RecordingLogger, recording_dir: Path, start_on_init: bool = False,
+                 **kwargs) -> uc2_cam_py.Camera:
+    """Open a Daheng camera and give it defined settings: it keeps those of the test before."""
+    found = daheng_cameras()
+    if not found:
+        pytest.skip("no Daheng camera connected")
+    if "polarization" in kwargs and not any(c.model.endswith("POL") for c in found):
+        pytest.skip("no Daheng polarization camera connected")
+    cam = _open("Daheng", logger, recording_dir, **kwargs)
+    cam.roi = None
+    if cam.can_set_binning:
+        cam.binning = 1
+    cam.exposure_time_ms = 5.0
+    cam.gain_db = 0.0
+    cam.frame_rate_per_sec = None
+    logger.clear()
+    if start_on_init:
+        cam.start()
+    return cam
+
+
 @pytest.fixture
 def open_camera(rec_logger: RecordingLogger, recording_dir: Path):
     """Factory ``open_camera(vendor="Simulated", **create_camera_kwargs)``; closes all at the end."""
@@ -144,6 +174,10 @@ def open_camera(rec_logger: RecordingLogger, recording_dir: Path):
     def factory(vendor: str = "Simulated", **kwargs) -> uc2_cam_py.Camera:
         if vendor == "HikRobot" and not hik_camera_connected():
             pytest.skip("no HikRobot camera connected")
+        if vendor == "Daheng":
+            cam = _open_daheng(rec_logger, recording_dir, **kwargs)
+            opened.append(cam)
+            return cam
         if vendor == "V4L2" and "device" not in kwargs and "serial" not in kwargs and "index" not in kwargs:
             device = v4l2_test_device()
             if device is None:
@@ -165,14 +199,18 @@ def sim_camera(open_camera) -> uc2_cam_py.Camera:
 
 @pytest.fixture(
     params=[
-        pytest.param(("Simulated", True), id="Simulated"),
-        pytest.param(("Simulated", False), id="Simulated-in-process"),
-        pytest.param(("HikRobot", True), id="HikRobot", marks=pytest.mark.hardware),
-        pytest.param(("V4L2", True), id="V4L2", marks=[pytest.mark.hardware, pytest.mark.v4l2]),
-        pytest.param(("V4L2", False), id="V4L2-in-process", marks=[pytest.mark.hardware, pytest.mark.v4l2]),
+        pytest.param(("Simulated", {}), id="Simulated"),
+        pytest.param(("Simulated", {"separate_process": False}), id="Simulated-in-process"),
+        pytest.param(("Simulated", {"pixel_format": "PolarMono8"}), id="Simulated-polarization"),
+        pytest.param(("HikRobot", {}), id="HikRobot", marks=pytest.mark.hardware),
+        pytest.param(("Daheng", {}), id="Daheng", marks=pytest.mark.hardware),
+        pytest.param(("Daheng", {"polarization": "mosaic"}), id="Daheng-mosaic", marks=pytest.mark.hardware),
+        pytest.param(("V4L2", {}), id="V4L2", marks=[pytest.mark.hardware, pytest.mark.v4l2]),
+        pytest.param(("V4L2", {"separate_process": False}), id="V4L2-in-process",
+                     marks=[pytest.mark.hardware, pytest.mark.v4l2]),
     ]
 )
 def camera(request, open_camera) -> Iterator[uc2_cam_py.Camera]:
-    """The interface tests' camera: simulated (own process and this one), HikRobot, a V4L2 webcam (both)."""
-    vendor, separate = request.param
-    yield open_camera(vendor, separate_process=separate)
+    """The interface tests' camera, see the top of this file."""
+    vendor, options = request.param
+    yield open_camera(vendor, **options)

@@ -176,11 +176,12 @@ def test_roi_set_read_and_reset(camera) -> None:
     assert got is not None
     for g, w in zip(got, want):
         assert g == pytest.approx(w, abs=16)   # snapped to the camera grid
-    assert camera.image_size[0] == pytest.approx(got[2] / camera.binning, abs=1)
+    per_pixel = 2 if camera.polarization_angles_deg else camera.binning   # sensor pixels, along one axis
+    assert camera.image_size[0] == pytest.approx(got[2] / per_pixel, abs=1)
 
     camera.roi = None
     assert camera.roi is None
-    assert camera.image_size == (px // camera.binning, py // camera.binning)
+    assert camera.image_size == (px // per_pixel, py // per_pixel)
 
 
 def test_roi_is_clamped_to_the_sensor(sim_camera, rec_logger) -> None:

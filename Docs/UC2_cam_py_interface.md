@@ -38,8 +38,8 @@ with uc2_cam_py.create_camera(vendor="HikRobot", connection_type="USB3",
 ## 1. Concepts
 
 - **Vendor-neutral.** `create_camera(vendor=...)` returns a `Camera`. Vendor-specific details
-  (firmware units, node names, model data) live in the vendor classes `HikRobotCamera` and
-  `SimulatedCamera`.
+  (firmware units, node names, model data) live in the vendor classes, e.g. `HikRobotCamera` and
+  `DahengCamera`.
 - **Ring buffer.** Images are acquired into a ring buffer of `buffer_size` slots
   (C++ `UC2_RingBuff`). The camera thread copies each image once into a slot; nothing is
   copied on the way out.
@@ -48,7 +48,7 @@ with uc2_cam_py.create_camera(vendor="HikRobot", connection_type="USB3",
   file (plus a `.json` sidecar) in `image_file_path`, by a writer thread that never blocks the
   camera. `store_image_data` can be switched at any time, also while recording (§4).
 - **One process per camera.** By default (`separate_process=True`) each camera runs in a
-  process of its own: device, acquisition thread, disk writer and all SDK threads. The MVS SDK
+  process of its own: device, acquisition thread, disk writer and all SDK threads. A camera SDK
   is only ever loaded there, never into the application. The kernel spreads these processes over the CPU cores, and a crashing camera SDK
   ends only its own process. Settings travel over a socket; images do not - the ring buffer
   lives in shared memory and is read zero-copy as before (§7.9).
@@ -66,7 +66,7 @@ create_camera(vendor=None, connection_type=None, serial=None, index=None, buffer
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"`, `"Simulated"` or `"V4L2"` (USB webcam, *addition*, §8), case-insensitive. |
+| `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"`, `"Daheng"` (*addition*, §8), `"Simulated"` or `"V4L2"` (USB webcam, *addition*, §8), case-insensitive. |
 | `connection_type` | `str \| None` | `None` (any) | `"USB3"` or `"GigE"` (GigE Vision), case-insensitive; `"USB2"` for V4L2 webcams. Restricts the device search. |
 | `serial` | `str \| None` | `None` | Serial number of the camera to open. |
 | `index` | `int ≥ 0 \| None` | `None` | Index among the cameras of `connection_type` (order of `list_cameras()`). |
@@ -76,7 +76,7 @@ create_camera(vendor=None, connection_type=None, serial=None, index=None, buffer
 | `store_image_data` | `bool` | `True` | Write every image to disk (in `image_file_path`). Can be switched later with the setting of the same name ([§4](#4-settings-readwrite)). |
 | `logger` | logger-like `\| None` | `None` → `logging.getLogger("uc2_cam_py")` | Object with `error`, `warning` (or `warn`), `info`, `debug` methods. |
 | `debug_window` | `bool` | `False` | *Addition.* Show the newest image in a window until `close()` (X11, 8-bit grey view, contrast stretched). The **only** way to open a window. Without X11: ERROR, no exception, the camera works without the window. |
-| `separate_process` | `bool \| None` | `None` → `defaults.SEPARATE_PROCESS` (`True`) | *Addition.* Run the camera in a process of its own (Linux), see [§7.9](#79-camera-process). `False` keeps it in this process, e.g. for a debugger; HikRobot cameras refuse that (`ValueError`). |
+| `separate_process` | `bool \| None` | `None` → `defaults.SEPARATE_PROCESS` (`True`) | *Addition.* Run the camera in a process of its own (Linux), see [§7.9](#79-camera-process). `False` keeps it in this process, e.g. for a debugger; HikRobot and Daheng cameras refuse that (`ValueError`). |
 | `**vendor_options` | | | *Addition.* Vendor-specific extras, see [§8](#8-vendors). |
 
 **Camera selection:**
@@ -135,14 +135,15 @@ keep their current values. The camera is put into free-run mode (no trigger).
 | `pixel_pitch_um` | `(float > 0, float > 0) \| None` | Centre-to-centre pixel distance (x, y) in µm. `None` if neither the firmware nor the model table provides it. |
 | `pixel_size_um` | `(float > 0, float > 0) \| None` | Photosensitive width per pixel (x, y) in µm. Falls back to `pixel_pitch_um` if unknown. |
 | `connection_type` | `str` | `"USB3"` or `"GigE"` of the opened camera; `"USB2"` for a V4L2 webcam on USB 2. |
-| `vendor` | `str` | `"HikRobot"`, `"Simulated"` or `"V4L2"`. |
+| `vendor` | `str` | `"HikRobot"`, `"Daheng"`, `"Simulated"` or `"V4L2"`. |
 | `serial` | `str` | Serial number of the opened camera. |
 | `index` | `int ≥ 0` | Index of the opened camera among the cameras of its connection type. |
 | `buffer_size` | `int` | Number of slots in the image buffer. |
-| `is_recording` | `bool` | `True` while images are acquired into the buffer (and to disk if enabled), i.e. between `start()` and `stop()`. |
+| `is_recording` | `bool` | `True` while images are acquired into the buffer (and to disk if enabled), i.e. between `start()` and `stop()`. Turns `False` by itself when the camera is lost (§7.9) or unplugged (§8). |
 | `model` | `str` | *Addition.* Camera model. |
-| `pixel_format` | `str` | *Addition.* E.g. `"Mono8"`, `"Mono12"`, `"BayerRG8"`, `"RGB8"`. |
-| `image_size` | `(int, int)` | *Addition.* Current image (width, height) after ROI and binning. |
+| `pixel_format` | `str` | *Addition.* E.g. `"Mono8"`, `"Mono12"`, `"BayerRG8"`, `"RGB8"`, `"PolarMono8"`. |
+| `polarization_angles_deg` | `(int, ...) \| None` | *Addition.* Polarizer angle in degrees of each channel of `ImgData.data`: `(0, 45, 90, 135)` for a polarization camera that delivers its four directions as channels (Daheng, §8), `None` for any other image. |
+| `image_size` | `(int, int)` | *Addition.* Current image (width, height) after ROI and binning; with polarization channels half the ROI in each direction. |
 | `recording_file` | `str \| None` | *Addition.* Path of the current or last `.uc2rb` file. |
 | `process_id` | `int \| None` | *Addition.* Process id of the camera process; `None` with `separate_process=False`. |
 | `temperature_c` | `float \| None` | *Addition*, 2.6.0. Measured sensor temperature in °C, also on a camera without cooling. `None` if the camera does not report it. |
@@ -217,7 +218,7 @@ Both are public `@dataclass`es (`from uc2_cam_py import ImgData, ImgMetaData`).
 
 | Field | Type | Description |
 |---|---|---|
-| `data` | `numpy.ndarray` | Read-only zero-copy view onto the ring slot, always `(H, W, C)`: `(H, W, 1)` for mono/raw Bayer, `(H, W, 2)` for raw YUV 4:2:2 of a V4L2 webcam (`YUV422_8`: Y and alternately U/V), `(H, W, 3)` for RGB/BGR; `uint8` or `uint16`. `data[..., 0]` is the 2D view of one channel (no copy). Until 1.0.1 a single channel came as `(H, W)`. |
+| `data` | `numpy.ndarray` | Read-only zero-copy view onto the ring slot, always `(H, W, C)`: `(H, W, 1)` for mono/raw Bayer, `(H, W, 2)` for raw YUV 4:2:2 of a V4L2 webcam (`YUV422_8`: Y and alternately U/V), `(H, W, 3)` for RGB/BGR, `(H, W, 4)` for a polarization camera (one channel per angle, `polarization_angles_deg`); `uint8` or `uint16`. `data[..., 0]` is the 2D view of one channel (no copy). Until 1.0.1 a single channel came as `(H, W)`. |
 | `time_before_ns` | `int` | Monotonic ns when the image reached the host (camera callback). |
 | `time_after_ns` | `int` | Monotonic ns when the copy into the slot was complete. |
 | `time_ns` | `int` | Midpoint `(time_before_ns + time_after_ns) // 2`. |
@@ -239,7 +240,7 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
 | `format_version` | `int` | Container format version |
 | `header_bytes` | `int` | Size of the session header (8448) |
 | `width`, `height` | `int` | Image size after ROI and binning |
-| `channels` | `int` | 1 (mono, raw Bayer) or 3 (RGB/BGR) |
+| `channels` | `int` | 1 (mono, raw Bayer), 2 (raw YUV 4:2:2), 3 (RGB/BGR) or 4 (polarization) |
 | `depth` | `int` | Bytes per sample: 1 = `uint8`, 2 = `uint16` |
 | `frame_bytes` | `int` | Bytes per image |
 | `slot_count` | `int` | Number of buffer slots |
@@ -272,7 +273,7 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
 
 ### 7.2 ROI and binning
 - **Coordinates.** The ROI is always given in unbinned sensor pixels, relative to `pixel_count`.
-  The vendor converts to its firmware coordinates; HikRobot counts binned pixels.
+  The vendor converts to its firmware coordinates; HikRobot and Daheng count binned pixels.
 - **Restart while recording.** ROI and binning change the image size, and the ring buffer cannot
   change its geometry. A change **while recording** therefore stops the acquisition, applies the
   change and starts again. The new geometry gets a new buffer and a new session (a new `.uc2rb`
@@ -316,7 +317,7 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
 - **Dropped frames.** With the default `full_policy="wait"`: if the disk cannot keep up, the
   camera is held back and drops frames itself; the file gets every image that reached the buffer.
   - Such a loss is **not a gap in `sequence`**, which counts the images in the buffer. It shows as a
-    jump in `time_before_ns`, and in the log as a WARNING "the camera dropped ..." (HikRobot and
+    jump in `time_before_ns`, and in the log as a WARNING "the camera dropped ..." (HikRobot, Daheng and
     V4L2; from the frame counter of the device: the first loss at once, then at most every 5 s,
     the total at `stop()`).
   - The simulated camera drops nothing; it delivers its images later.
@@ -405,6 +406,7 @@ With `separate_process=True` (the default) `create_camera` starts a program of i
 |---|---|---|
 | `uc2_cam_worker` | Simulated, V4L2 | none |
 | `uc2_cam_worker_mvs` | HikRobot (opening and searching) | MVS |
+| `uc2_cam_worker_daheng` | Daheng (opening and searching) | Galaxy |
 
 - **Visible.** `process_id` is its pid; in `ps`/`top`/`htop` it is called `uc2cam-<serial>`.
 - **Same version.** The camera process reports its version when it starts. If it differs from
@@ -425,15 +427,16 @@ With `separate_process=True` (the default) `create_camera` starts a program of i
   If the application dies without `close()`, the camera process notices that its socket has
   closed, closes the camera properly - a recording file is complete - and ends. SIGINT
   (Ctrl+C) is ignored by the camera process; closing is the application's business.
-- **SDK.** Only `uc2_cam_worker_mvs` loads the MVS SDK, from the copy in the package
-  (`uc2_cam_py/_mvs`). The variables the SDK needs are set for that process only; the
-  application's `os.environ` stays as it is. An SDK that crashes, hangs or is missing therefore
-  affects HikRobot cameras only. `uc2_cam_worker_mvs --sdk-path` prints the directory of the
-  SDK it loaded.
+- **SDK.** Only `uc2_cam_worker_mvs` loads the MVS SDK and only `uc2_cam_worker_daheng` the Galaxy
+  SDK, from the copy in the package (`uc2_cam_py/_mvs`, `uc2_cam_py/_daheng`). The variables an SDK
+  needs are set for its process only; the application's `os.environ` stays as it is. An SDK that
+  crashes, hangs or is missing therefore affects its own vendor only. With `--sdk-path` the two
+  programs print the directory of the SDK they loaded.
 - **Search.** `list_cameras()` starts `uc2_cam_worker_mvs` for a moment to search for HikRobot
-  cameras (about 130 ms). If it fails or does not answer within 30 s, that is a WARNING, and the
-  cameras of the other vendors are listed all the same.
-- **`separate_process=False`** exists for the simulated camera and V4L2. For HikRobot it raises
+  cameras (about 130 ms), and `uc2_cam_worker_daheng` for Daheng cameras (about 330 ms). If one
+  fails or does not answer within 30 s, that is a WARNING, and the cameras of the other vendors are
+  listed all the same.
+- **`separate_process=False`** exists for the simulated camera and V4L2. For HikRobot and Daheng it raises
   `ValueError`, because it would load the SDK into the application. To debug the camera code,
   attach to the camera process: `gdb -p <camera.process_id>`.
 
@@ -543,8 +546,8 @@ with SSE4.1 on x86-64 and NEON on aarch64 (a scalar fallback gives bit-identical
 |---|---|
 | `scale_width` | Target width, `1 .. 8 * W`. The height keeps the aspect ratio (rounded, at least 1). `None` or `W`: no scaling. |
 | `value_range` | `(lo, hi)`: lo → 0, hi → 255, clamped outside. `"auto"`: minimum..maximum of the converted image (a flat image becomes black). `None`: the full range of the pixel format, e.g. 0..4095 for Mono12. |
-| `channels` | `k`: grey from channel k. `(r, g, b)`: source channel for R, G, B, `None` = black. `None`: by the format (BGR8 is swapped, YUV becomes colour), otherwise grey from channel 0 for 1 or 2 channels and channels 0, 1, 2 for 3 or more. For a YUV format only `0`: the luma Y as grey (channel 1 of UYVY). |
-| `pixel_format` | E.g. `"Mono12"`, `"BayerRG8"`, `"BGR8"`, `"YUV422_8"`. `None`: the format of the session the image comes from (the `pixel_format` in the session comment). An `ImgData` built by hand has none; then dtype and channel count decide. An unknown name is logged once as a WARNING and ignored. |
+| `channels` | `k`: grey from channel k. `(r, g, b)`: source channel for R, G, B, `None` = black. `None`: by the format (BGR8 is swapped, YUV becomes colour, polarization images become grey: the mean of their four channels), otherwise grey from channel 0 for 1 or 2 channels and channels 0, 1, 2 for 3 or more. For a YUV format only `0`: the luma Y as grey (channel 1 of UYVY). |
+| `pixel_format` | E.g. `"Mono12"`, `"BayerRG8"`, `"BGR8"`, `"YUV422_8"`, `"PolarMono8"`. `None`: the format of the session the image comes from (the `pixel_format` in the session comment). An `ImgData` built by hand has none; then dtype and channel count decide. An unknown name is logged once as a WARNING and ignored. |
 
 - **Scaling is area averaging** (as OpenCV `INTER_AREA`): a target pixel is the mean of the source
   area it covers, partly covered pixels by their share. It works for every factor, averages the
@@ -605,6 +608,53 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
 - **Device list.** `uc2_cam_py.list_cameras()` lists the connected cameras, e.g. to find serial
   numbers; for HikRobot `CameraInfo` also has the `user_name` and, with GigE, the `ip`.
 
+### Daheng (`DahengCamera`, Galaxy SDK) - *addition*
+- **Availability.** Needs a build with the Galaxy SDK (`External/daheng/Galaxy`, see the README).
+  Without it `vendors()` leaves Daheng out and `create_camera(vendor="Daheng")` raises
+  `RuntimeError` with the reason. Importing the package logs that at INFO only.
+- **Always in a process of its own** (`uc2_cam_worker_daheng`, §7.9): `separate_process=False`
+  raises `ValueError`.
+- **Polarization cameras** (model name with `POL`, e.g. MER2-502-79U3M POL). Every pixel has a
+  polarizer, in blocks of 2 × 2 with the directions 0°, 45°, 90° and 135°.
+  - **Four channels** (default, `polarization="channels"`): `ImgData.data` is `(H/2, W/2, 4)`, the
+    channels in the order of `polarization_angles_deg`, `(0, 45, 90, 135)`. `pixel_format` is
+    `"PolarMono8"` or `"PolarMono10"`. The camera process sorts the pixels while it writes the
+    image into the ring slot, in place of the plain copy; reading stays zero-copy.
+  - **Raw image** (`polarization="mosaic"`): `(H, W, 1)`, `pixel_format` `"Mono8"` or `"Mono10"`.
+  - **ROI** stays in sensor pixels in both modes, always in whole blocks. `pixel_pitch_um` is that
+    of the sensor, so a pixel of a four-channel image covers twice that; the OME-TIFF export
+    writes the doubled value.
+  - **Binning** cannot be set with four channels (`can_set_binning` is `False`): the camera adds
+    up neighbouring pixels and so mixes the directions. Opening the camera switches a binning,
+    decimation or mirroring off that another program left behind. With the raw image binning is
+    possible, but mixes the directions all the same.
+  - **Angles:** the direction of the light that passes. 0 is along the image rows, counted
+    counter-clockwise as seen from behind the camera. Checked with the MER2-502-79U3M POL on the
+    polarized light of an LCD monitor.
+- **Vendor options** (all chosen when opening):
+  - `polarization`: `"channels"` or `"mosaic"`, polarization cameras only (`ValueError` for others),
+  - `pixel_format`: one of the camera's own names, e.g. `"Mono8"`, `"Mono10"`; default: the one the
+    camera has now,
+  - `link_throughput_mb_per_s`: limit of the data rate in MB/s; default: the one the camera has
+    now. It caps the frame rate: with the factory setting of 300 the MER2-502-79U3M reaches
+    59.8 fps in 8 bit, with 395 it reaches 78.8 fps. **Not 400**, the maximum: the sensor then makes
+    79.18 fps, USB3 carries 79.10, and the camera loses about one image in 1000 (WARNING). A frame
+    rate limit of 79 has the same effect as 395. Measured on x86-64, 60 s each.
+- **Firmware nodes and units:** `ExposureTime` in µs, converted to ms; `Gain` in dB;
+  `AcquisitionFrameRate` / `AcquisitionFrameRateMode`; `BinningHorizontal`/`BinningVertical`;
+  `Width`/`Height`/`OffsetX`/`OffsetY` in binned pixels; `SensorWidth`/`SensorHeight`;
+  `DeviceTemperature` in °C for `temperature_c` (no cooling).
+- **Frame rate.** `frame_rate_per_sec` reads the rate the camera reaches
+  (`CurrentAcquisitionFrameRate`). The upper end of `range_frame_rate_per_sec` is the highest rate
+  possible with the present exposure, ROI and data rate, not the 10 000 fps of the camera's node.
+- **Settings stay in the camera** until it loses power, also after `close()` and for other
+  programs. So the first image after opening may come with an exposure set earlier.
+- **Unplugged.** The SDK reports a broken connection; the acquisition ends as with an unplugged
+  webcam (below). Plugged in again, it can be opened with a new `create_camera()`.
+- **Pixel formats:** as for HikRobot; packed formats are switched to the unpacked equivalent.
+- **Model table.** `uc2_cam_py.daheng.MODELS` holds the pixel pitch of the MER2-502-79U3M POL
+  (3.45 µm, data sheet).
+
 ### Simulated (`SimulatedCamera`)
 - **Purpose.** A camera without hardware, for tests and development, running through the same
   buffer path.
@@ -622,7 +672,9 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   `is_temperature_reached` is `True` within 0.5 °C. The temperature does not change the image.
 - **Fixed values:** pixel pitch 5.86 µm, serial `SIM-0001` (or the given serial), index 0.
 - **Vendor options:**
-  - `pixel_format` (`"Mono16"` default, or `"Mono8"`),
+  - `pixel_format` (`"Mono16"` default, `"Mono8"`, or `"PolarMono8"`, `"PolarMono12"`: a
+    polarization camera with four channels; its light has the angle 30° and the degree 0.5, and
+    binning cannot be set),
   - `sensor_width`, `sensor_height` (1920 × 1200),
   - `frame_rate` (10).
 
@@ -673,7 +725,7 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   rest at `stop()`).
 - **Unplugged.** A camera that is unplugged ends the acquisition: an ERROR is logged, waits and
   the image callback end at once (`wait_for_image()` returns `None`), and `is_recording` turns
-  False - with a camera process at its next answer, i.e. after the next call to the camera.
+  False.
 - **Raspberry Pi.** A USB webcam works as on a PC (group `video`). 1080p60 YUYV is about
   250 MB/s: that needs a USB 3 port; on USB 2 the start fails with a hint on the bandwidth. A
   recording at that rate needs an NVMe or USB SSD, not an SD card.
@@ -682,10 +734,10 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
 
 | Name | Description |
 |---|---|
-| `uc2_cam_py.list_cameras()` | Every camera that can be opened, over all vendors: `list[CameraInfo]` (`vendor`, `model`, `serial`, `connection_type` — `""` for the simulated camera —, `device`, the stable path of a V4L2 webcam, else `None`, and for HikRobot `user_name` and `ip`, else `""`), in the order of `vendors()`. A vendor whose search fails is skipped with a WARNING. Open one with `create_camera(vendor=info.vendor, serial=info.serial)`, a V4L2 webcam with `create_camera(vendor="V4L2", device=info.device)`. |
+| `uc2_cam_py.list_cameras()` | Every camera that can be opened, over all vendors: `list[CameraInfo]` (`vendor`, `model`, `serial`, `connection_type` — `""` for the simulated camera —, `device`, the stable path of a V4L2 webcam, else `None`, and for HikRobot and Daheng `user_name` and `ip`, else `""`), in the order of `vendors()`. A vendor whose search fails is skipped with a WARNING. Open one with `create_camera(vendor=info.vendor, serial=info.serial)`, a V4L2 webcam with `create_camera(vendor="V4L2", device=info.device)`. |
 | `python -m uc2_cam_py` | Interactive: lists the cameras (index, name, vendor, connection, serial), opens the one whose index is typed with `debug_window=True` and `store_image_data=False`, and runs until Enter, Ctrl+C or the window is closed. |
 | `uc2_cam_py.defaults` | Default values (vendor, buffer size, warning threshold, recording path); to be overridden by `config.yaml` later. |
-| `uc2_cam_py.vendors()` | Available vendor names. A vendor this build cannot drive is left out: without the MVS SDK, `"HikRobot"`; without `linux/videodev2.h`, `"V4L2"`. |
+| `uc2_cam_py.vendors()` | Available vendor names. A vendor this build cannot drive is left out: without the MVS SDK, `"HikRobot"`; without the Galaxy SDK, `"Daheng"`; without `linux/videodev2.h`, `"V4L2"`. |
 
 `uc2_cam_py._hik` is the compiled low-level module and is not part of this interface.
 
@@ -712,9 +764,9 @@ for path in exporter.list_raw_files():                 # the default recording f
 
 - **Images.** One page per frame, in the order of the recording; one image (`Image:0`) with
   `SizeT` = number of frames, `SizeC` = channels (RGB/BGR as 3 interleaved samples; any other
-  count, e.g. 2 for raw YUV, as grey pages with interleaved extra samples), the pixel
+  count, 2 for raw YUV or 4 for polarization, as grey pages with interleaved extra samples), the pixel
   type of the recording (`uint8`, `uint16`, `double`). `PhysicalSizeX/Y` (µm) = pixel pitch ×
-  binning, if the session comment has both.
+  binning, if the session comment has both; × 2 for polarization channels.
 - **Session header** - the header of the whole file:
   - in the OME-XML of page 0, as a `MapAnnotation` of the image (namespace
     `openuc2.org/uc2_cam_py/session`) with every `ImgMetaData` field plus `source_file` and
@@ -795,6 +847,10 @@ camera first).
 
 ## 11. Known limitations
 
+- **Daheng.**
+  - Tested with one camera, the MER2-502-79U3M POL, on x86-64. GigE cameras, colour cameras and
+    the Raspberry Pi are untested. The cable was pulled during a live view, not during a
+    recording to disk.
 - **Trigger.** Only a placeholder; the camera always runs in free-run mode.
 - **Frames a HikRobot camera drops** (§7.5) are read from the frame number of the SDK
   (`nFrameNum`). That it jumps by the dropped frames is not yet confirmed on a camera.

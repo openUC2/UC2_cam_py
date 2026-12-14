@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -92,6 +93,7 @@ public:
     ~FakeCamera() override { close(); }
 
     void push(const void* data, uint64_t n) { deliverFrame(data, n); }
+    void push(uint64_t n, const FrameCopy& copy) { deliverFrame(n, copy); }
     void lose(const std::string& why) { reportDeviceLost(why); }
     void reject() { countRejected(); }
 
@@ -452,6 +454,96 @@ TEST_CASE("ROI and binning change the image geometry while stopped", "[camera][s
     CHECK(got.width == 400);
     CHECK(got.height == 200);
     cam->stop();
+}
+
+TEST_CASE("a polarization camera stores four channels with the known angle", "[camera][sim][polar]")
+{
+    SimCamera::Options opt;
+    opt.sensorWidth  = 400;
+    opt.sensorHeight = 200;
+    opt.frameRate    = 100.0;
+    opt.pixelFormat  = hik::pfnc::PolarMono12;
+    SimCamera cam(opt);
+    CHECK_FALSE(cam.canSetBinning());
+    CHECK(cam.binningValues() == std::vector<uint32_t>{ 1 });
+    int64_t w = 0, h = 0;
+    REQUIRE(cam.getImageSize(w, h));
+    CHECK(w == 200);
+    CHECK(h == 100);
+
+    REQUIRE(cam.start());
+    REQUIRE(waitFrames(cam, 2));
+    hik::UC2_SessionHeader hdr{};
+    REQUIRE(cam.sessionHeader(hdr));
+    CHECK(hdr.width == 200);
+    CHECK(hdr.height == 100);
+    CHECK(hdr.channels == 4);
+
+    CameraBase::Image img;
+    REQUIRE(cam.readLatest(img));
+    const size_t n = 200 * 100;
+    REQUIRE(img.handle.nbytes() == n * 4 * sizeof(uint16_t));
+    const uint16_t* px = reinterpret_cast<const uint16_t*>(img.handle.data());
+    double mean[4] = {};
+    for (size_t i = 0; i < n; ++i)
+    {
+        for (size_t c = 0; c < 4; ++c)
+        {
+            mean[c] += px[4 * i + c] / static_cast<double>(n);
+        }
+    }
+    // Stokes parameters from the four channels, as a user would compute them.
+    const double s0    = (mean[0] + mean[1] + mean[2] + mean[3]) / 2.0;
+    const double s1    = mean[0] - mean[2];
+    const double s2    = mean[1] - mean[3];
+    const double angle = 0.5 * std::atan2(s2, s1) * 180.0 / std::acos(-1.0);
+    CHECK(angle == Catch::Approx(SimCamera::kPolarAoLPDeg).margin(1.0));
+    CHECK(std::hypot(s1, s2) / s0 == Catch::Approx(SimCamera::kPolarDoLP).margin(0.02));
+    // Crossed pairs see the same light in total.
+    CHECK(mean[0] + mean[2] == Catch::Approx(mean[1] + mean[3]).epsilon(0.01));
+    // The spot sits where it would in a grey image, at half the coordinates.
+    std::vector<uint16_t> first(n);
+    for (size_t i = 0; i < n; ++i) { first[i] = px[4 * i]; }
+    double cx = 0, cy = 0;
+    testimg::spotCentroid(first.data(), 200, 100, cx, cy);
+    const auto pos = cam.spotPositionFor(img.handle.sequence());
+    CHECK(cx == Catch::Approx(pos.x / 2.0).margin(1.0));
+    CHECK(cy == Catch::Approx(pos.y / 2.0).margin(1.0));
+    cam.stop();
+
+    // The ROI stays in sensor pixels and keeps the 2 x 2 blocks whole.
+    hik::SensorRoi roi;
+    roi.x = 33; roi.y = 21; roi.width = 203; roi.height = 99;
+    REQUIRE(cam.setRoi(roi));
+    hik::SensorRoi got;
+    REQUIRE(cam.getRoi(got));
+    CHECK(got.x % 2 == 0);
+    CHECK(got.y % 2 == 0);
+    REQUIRE(cam.getImageSize(w, h));
+    CHECK(w == got.width / 2);
+    CHECK(h == got.height / 2);
+
+    opt.sensorWidth = 401;
+    CHECK_THROWS_AS(SimCamera(opt), std::invalid_argument);
+}
+
+TEST_CASE("a device can write into the ring slot itself", "[camera]")
+{
+    FakeCamera cam;
+    REQUIRE(cam.start());
+    int calls = 0;
+    const auto fill = [&calls](void* slot) { ++calls; std::memset(slot, 9, 32); };
+    cam.push(32, fill);
+    cam.push(31, fill);   // wrong size: counted, and nothing is copied
+    CHECK(calls == 1);
+    CHECK(cam.framesRejected() == 1);
+    CameraBase::Image img;
+    REQUIRE(cam.readLatest(img));
+    CHECK(img.handle.data()[0] == 9);
+    CHECK(img.handle.data()[31] == 9);
+    cam.stop();
+    cam.push(32, fill);   // after stop() as well
+    CHECK(calls == 1);
 }
 
 TEST_CASE("changing the ROI while recording starts a new session file", "[camera][sim][stream]")

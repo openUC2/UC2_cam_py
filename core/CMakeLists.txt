@@ -155,6 +155,12 @@ endif()
 set(HIK_MVS_MISSING_REASON "${_mvs_reason}" CACHE INTERNAL "Why the build has no MVS SDK (empty: it has one)")
 
 # ---------------------------------------------------------------------------
+# Locate the Daheng Galaxy SDK - optional as well, set up the same way:
+# HIK_DAHENG=AUTO|ON|OFF and DAHENG_ROOT; the result is HIK_HAVE_DAHENG.
+# ---------------------------------------------------------------------------
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/DahengSdk.cmake")
+
+# ---------------------------------------------------------------------------
 # V4L2 cameras (USB webcams): Linux only, and no library - just the kernel's
 # own header (package linux-libc-dev / kernel-headers).
 #
@@ -212,7 +218,8 @@ find_package(Threads REQUIRED)
 #
 # No vendor SDK in here, on purpose: whatever links this library (the Python
 # module above all) must load and run without one. Each SDK gets a library and a
-# camera process program of its own, see hikcam_mvs and uc2_cam_worker_mvs.
+# camera process program of its own: hikcam_mvs and uc2_cam_worker_mvs for
+# HikRobot, hikcam_daheng and uc2_cam_worker_daheng for Daheng.
 # ---------------------------------------------------------------------------
 set(HIK_CAM_CORE_TARGET_NAME "hikcam_core")
 
@@ -222,6 +229,7 @@ set(_hik_core_sources
     src/hikLog.cpp
     src/CameraBase.cpp
     src/FrameGapLog.cpp
+    src/PolarMosaic.cpp
     src/SimCamera.cpp
     src/SimPattern.cpp
     src/CamIpc.cpp
@@ -319,12 +327,36 @@ if(HIK_HAVE_MVS)
 endif()
 
 # ---------------------------------------------------------------------------
+# Daheng cameras: everything that talks to the Galaxy SDK (GxIAPI.h). Only the
+# camera process uc2_cam_worker_daheng and its tests link this library.
+# ---------------------------------------------------------------------------
+if(HIK_HAVE_DAHENG)
+    add_library(hikcam_daheng STATIC
+        src/GxDevice.cpp
+        src/GxError.cpp
+        src/DahengCamera.cpp)
+    set_target_properties(hikcam_daheng PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(hikcam_daheng PUBLIC
+        ${HIK_CAM_CORE_TARGET_NAME}
+        hik_galaxy_sdk)
+    # DT_RPATH instead of DT_RUNPATH here too, for another reason: only DT_RPATH
+    # also applies to what libgxiapi itself needs (its logging library, next to it).
+    target_link_options(hikcam_daheng INTERFACE
+        "LINKER:--disable-new-dtags"
+        "LINKER:-rpath-link,${DAHENG_LIB_DIR}")
+    if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(hikcam_daheng PRIVATE -Wall -Wextra)
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # The camera processes (one per camera, started by RemoteCamera), one program
 # per SDK: uc2_cam_worker serves the cameras without an SDK (Simulated, V4L2),
-# uc2_cam_worker_mvs those of HikRobot. So an SDK that is missing or crashes
-# only affects its own cameras, and no two SDKs ever meet in one process. Built
-# in both configuration paths, so the C++ tests can start them; the top-level
-# project installs them next to the Python extension module.
+# uc2_cam_worker_mvs those of HikRobot, uc2_cam_worker_daheng those of Daheng.
+# So an SDK that is missing or crashes only affects its own cameras, and no two
+# SDKs ever meet in one process. Built in both configuration paths, so the C++
+# tests can start them; the top-level project installs them next to the Python
+# extension module.
 # ---------------------------------------------------------------------------
 add_executable(uc2_cam_worker worker/uc2_cam_worker.cpp)
 target_link_libraries(uc2_cam_worker PRIVATE ${HIK_CAM_CORE_TARGET_NAME})
@@ -334,6 +366,12 @@ if(HIK_HAVE_MVS)
     target_link_libraries(uc2_cam_worker_mvs PRIVATE hikcam_mvs)
     set_target_properties(uc2_cam_worker_mvs PROPERTIES BUILD_RPATH "${MVS_LIB_DIR}")
     list(APPEND _hik_workers uc2_cam_worker_mvs)
+endif()
+if(HIK_HAVE_DAHENG)
+    add_executable(uc2_cam_worker_daheng worker/uc2_cam_worker_daheng.cpp)
+    target_link_libraries(uc2_cam_worker_daheng PRIVATE hikcam_daheng)
+    set_target_properties(uc2_cam_worker_daheng PROPERTIES BUILD_RPATH "${DAHENG_LIB_DIR}")
+    list(APPEND _hik_workers uc2_cam_worker_daheng)
 endif()
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     foreach(_worker IN LISTS _hik_workers)

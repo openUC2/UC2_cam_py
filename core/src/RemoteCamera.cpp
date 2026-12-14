@@ -924,6 +924,18 @@ bool RemoteCamera::gainAuto()     { return callFlag(newRequest(Op::SimGainAuto),
 // Reading -- straight from the attached ring, no round trip
 // ---------------------------------------------------------------------------
 
+bool RemoteCamera::isRunning() const
+{
+    if (!m_running.load())
+    {
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(m_mtx);
+    // While a new geometry is being set, the old session has ended and the new
+    // one is not known here yet: still running, as far as anybody is concerned.
+    return m_sessionCalls > 0 || !m_ring || m_ring->isRecording();
+}
+
 std::shared_ptr<RingBuffer> RemoteCamera::ring() const
 {
     std::lock_guard<std::mutex> lk(m_mtx);

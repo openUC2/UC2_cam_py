@@ -1,7 +1,7 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-12-14 · Branch `main` · HEAD `3a98920` (nach Version 3.0.0, gepusht).
-Uncommittet ist nur der oberste Eintrag (Webcam in `uv run main`, FAQ zum SDK-Pfad).
+**Stand:** 2026-12-14 · Branch `main` · HEAD `c8be8ec` (nach Version 3.0.0).
+Uncommittet ist nur der oberste Eintrag (Daheng-Kameras).
 **Git und `.claude/`:** Das Verzeichnis steht in `.gitignore`. `STATUS.md`, `CLAUDE.md`,
 `currentPlan.md`, `FableEval.md` und `settings.json` sind trotzdem versioniert; für sie reicht
 `git add -u`. `openPoints.md` ist **nicht** in Git und braucht einmal `git add -f`.
@@ -10,8 +10,8 @@ Uncommittet ist nur der oberste Eintrag (Webcam in `uv run main`, FAQ zum SDK-Pf
 `v3.0.0` (`5394ceb`).
 **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird nicht wieder vergeben.
 
-**Als Nächstes:** neue Kameras einbinden, zuerst Daheng (Galaxy-SDK). Einen Plan gibt es noch nicht.
-Befund, Muster und offene Fragen: openPoints.md, „Neuer Vendor: Daheng“.
+**Als Nächstes** zu entscheiden (openPoints.md, „Daheng …“): wie Daheng auf dem Pi 5 laufen soll (4-KB-Kernel
+oder Bibliothek anpassen).
 **Nächstes Release:** Die Version bleibt 3.0.0, bis die anderen Kameras dabei sind (Entscheidung des
 Nutzers, 2026-12-14). Weil öffentliche Funktionen entfallen sind, wird es nach der README-Regel ein
 MAJOR-Schritt (4.0.0). Die Änderungen stehen im CHANGELOG unter `[Unreleased]`.
@@ -33,9 +33,86 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ## Umgesetzte Pläne (neueste zuerst)
 
-### `uv run main` öffnet Webcams mit doppelter Seriennummer, FAQ zum SDK-Pfad — Version bleibt 3.0.0 — 2026-12-14
+### Daheng-Kameras (Galaxy-SDK) mit vier Polarisationskanälen — Version bleibt 3.0.0 — 2026-12-14
 
 **Implementiert:** ja · **Committet:** nein
+
+- **Plan:** [currentPlan.md](currentPlan.md), freigegeben am 2026-12-14.
+- **Entscheidungen des Nutzers:** Standard sind vier Kanäle, `img.data` mit `(1024, 1224, 4)` in der
+  Reihenfolge 0°/45°/90°/135°. `polarization="mosaic"` gibt das Rohbild `(2048, 2448, 1)`.
+- **Aufbau wie bei HikRobot:** eigene Bibliothek `hikcam_daheng` (`DahengCamera`, `GxDevice`, `GxError`),
+  eigenes Programm `uc2_cam_worker_daheng`, in Python `daheng.py`. SDK-Pfad: `DAHENG_ROOT`,
+  `HIK_DAHENG`, `uv run fetch_daheng`, `_daheng/`, `--sdk-path`. IPC-Protokoll bleibt 6.
+- **Vier Kanäle ohne Zusatzkopie:** `PolarMosaic` sortiert die 2×2-Blöcke beim Schreiben in den Ring, an
+  Stelle des `memcpy` (0,56 statt 0,45 ms je Bild). Pixelformate `PolarMono8/10/12`.
+  `to_rgba()` und das Live-Fenster zeigen das Mittel. Simulated kann `PolarMono8`, damit laufen die
+  4-Kanal-Tests ohne Kamera.
+- **Abweichungen vom Plan:**
+  - 79 Bilder/s bei 400 MB/s sind **nicht** verlustfrei: Der Sensor ist schneller als USB3, die Kamera lässt
+    alle 14 s ein Bild aus. Dokumentiert ist deshalb 395 MB/s mit 78,8 Bildern/s
+    (README, „Frame rate of a Daheng camera“, mit Messtabelle).
+  - Die Verlustwarnung (`FrameGapLog`) nennt jetzt auch „System ausgelastet“ und „Kamera schneller als ihre
+    Verbindung“.
+  - **TSan und das Galaxy-SDK vertragen sich nicht**, das SDK wartet dort beim Beenden endlos (Ursache in
+    Docs/Tooling.md). Der TSan-Build registriert diese Tests nicht. `DahengCamera` ist deshalb nicht mit TSan
+    geprüft, sondern mit ASan und einem Belastungstest an der Kamera.
+- **Neuer Befund, Pi 5:** Das ARM-Paket 2.4 lädt nicht auf einem Kernel mit 16-KB-Seiten, dem Standard des
+  Pi 5. Mit `kernel=kernel8.img` sollte es gehen (openPoints.md, ARM_Checkliste §9.1).
+- **Geprüft** (x86, MER2-502-79U3M POL an USB3 und Webcam, keine HikRobot-Kamera):
+  - `uv run all_tests`: C++ 223/223 (6 übersprungen), Python 668 bestanden, 57 übersprungen.
+  - Varianten, nur der Core: beide SDKs 212/212, nur MVS 205/205, nur Galaxy 196/196, ohne SDK 189/189.
+    Keine Warnungen. Wheels „nur MVS“ und „ohne SDK“: Import, Fehlertext und Tests in Ordnung.
+  - ASan 223/223, mit der Daheng-Kamera. TSan 215/215.
+  - Kamera: 10 Minuten mit 47 261 Bildern (78,76 Bilder/s) ohne Verlust, Speicher stabil, 29 % eines Kerns
+    im Kamera-Prozess, 0 % in Python. 20 s auf NVMe: 1574 Bilder (7,9 GB), keines verloren.
+    240 Starts und Stopps mit Zugriffen aus einem zweiten Thread ohne Warnung, langsamster Stopp 183 ms.
+  - Die vier Kanäle enthalten genau die Pixel des Mosaiks (Testbild der Kamera).
+  - `uv run main` listet die Kamera und zeigt das Live-Bild.
+  - SDK-Trennung: Der Daheng-Prozess lädt nur seine vier Galaxy-Dateien, die Anwendung keine.
+  - `DAHENG_ROOT` auf eine Kopie, auf einen falschen Pfad (AUTO baut ohne Daheng, ON bricht ab) und zurück.
+  - ARM (Debian Trixie arm64 unter qemu, 4-KB-Seiten): Build ohne Compilerwarnung, 208/210 C++-Tests. Die zwei
+    übrigen scheiterten nur, weil der Container kein `/dev/bus/usb` hatte (`GXInitLib` bricht dann ab); mit
+    durchgereichter Kamera bestehen auch sie. Das ARM-SDK 2.4 findet und öffnet die echte Kamera und liefert ein
+    4-Kanal-Bild. Nicht geprüft: Bildrate und 16-KB-Seiten, also der Pi selbst.
+- **Winkel bestätigt** (2026-12-14, mit dem Nutzer, Kamera ohne Objektiv vor einem weißen LCD-Monitor). 0° liegt
+  entlang der Bildzeilen, gezählt gegen den Uhrzeigersinn, von hinter der Kamera gesehen:
+
+  | Kamera gedreht | gemessener Winkel | Polarisationsgrad |
+  |---|---|---|
+  | 0° | 92,6° | 90 % |
+  | etwa 45° im Uhrzeigersinn (von Hand, zu weit) | 156,4° | 96 % |
+  | 90° im Uhrzeigersinn | 182,5° | 97 % |
+
+  - Drehsinn: Der Winkel steigt beim Drehen im Uhrzeigersinn. Das stützt sich auf die Angabe des Nutzers.
+  - Nullpunkt: Der Monitor ist senkrecht polarisiert. Seine Spiegelung in einem liegenden Handy hat ein Minimum
+    (Brewster-Winkel), in einem stehenden nicht.
+  - Lage des Sensors: Eine waagerechte Schattenkante liegt auf 0,5° parallel zu den Bildzeilen.
+- **Abziehen im Betrieb geprüft** (2026-12-14, `uv run main`, vom Nutzer): sofort ERROR „lost: the connection
+  broke …“, Aufnahme nach 356 Bildern beendet, danach sauber geschlossen, kein Prozess bleibt übrig. Nach dem
+  Wiedereinstecken lässt sich die Kamera ohne Neustart öffnen (59,8 Bilder/s).
+- **Daraus zwei Änderungen**, vom Nutzer am 2026-12-14 freigegeben:
+  - `uv run main` beendet sich nach einem Kameraverlust selbst, Exit-Code 1, bei allen Herstellern.
+  - Die WARNING `GXStreamOff failed` nach einem gemeldeten Verlust ist nur noch DEBUG.
+- **Dabei gefunden und behoben, ein älterer Fehler:** `uv run main` hing nach Strg+C (und nach dem Schließen
+  des Fensters), bis man Enter drückte. Der Thread in `input()` hielt die Sperre von stdin, auf die `exit()`
+  wartet. Er wartet jetzt mit `select`. `tests/test_main.py` prüft das Ende am echten Programm in einem
+  eigenen Terminal; zwei der drei Tests schlagen ohne die Korrektur fehl.
+- **Zweites Abziehen** (2026-12-14, vom Nutzer): Die WARNING ist weg, aber `uv run main` wartete **weiter** auf eine
+  Taste. Ursache: `RemoteCamera` erfuhr vom Ende der Aufnahme erst mit der nächsten Antwort des
+  Kamera-Prozesses, `is_recording` blieb also True. Der Test hatte nur einen beendeten Prozess nachgestellt.
+  - Behoben in `RemoteCamera::isRunning()`: liest das Ende aus dem gemeinsamen Ring. Gilt für alle Hersteller,
+    die einen Verlust melden (V4L2, Daheng). Während Start, ROI- und Binning-Änderung zählt der gestoppte alte
+    Ring nicht (`m_sessionCalls`), sonst hielte der Bild-Callback die Aufnahme für beendet.
+  - Damit auch behoben: `while cam.is_recording: cam.wait_for_image(...)` lief nach dem Abziehen endlos, und
+    `start()` tat nichts.
+  - Tests: `uc2_cam_unplug_worker` (Kamera-Prozess, dessen Kamera sich 0,3 s nach dem Start „abzieht“), zwei neue
+    Tests in `test_worker.cpp`. Das echte `main` endet damit von selbst mit Code 1.
+  - **Noch offen:** ein drittes Abziehen an der echten Kamera.
+- **Offen** (openPoints.md): Pi 5, GigE- und Farbkameras.
+
+### `uv run main` öffnet Webcams mit doppelter Seriennummer, FAQ zum SDK-Pfad — Version bleibt 3.0.0 — 2026-12-14
+
+**Implementiert:** ja · **Committet:** ja (`c8be8ec`)
 
 - **Plan:** im Chat vorgeschlagen und vom Nutzer freigegeben, ohne Versionserhöhung.
 - **Fehler:** Die SunplusIT HD Webcam meldet sich als zwei Geräte (Farbe und Mono8) mit derselben
@@ -1824,18 +1901,21 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
 
 `uc2_cam_py` ist eine herstellerneutrale Python-Kameraschnittstelle (Spezifikation:
 `Docs/UC2_cam_py_interface.md`) auf einem C++-Core: Kameraabstraktion (`CameraBase`, Backends
-HikRobot/MVS, V4L2 für USB-Webcams und Simulation), shared-memory-fähiger Ring Buffer mit Plattenstreaming, Logging
-mit austauschbarer Senke. Python greift über pybind11 kopierfrei auf die Bilder zu.
+HikRobot/MVS, Daheng/Galaxy, V4L2 für USB-Webcams und Simulation), shared-memory-fähiger Ring Buffer mit
+Plattenstreaming, Logging mit austauschbarer Senke. Python greift über pybind11 kopierfrei auf die Bilder zu.
 
 ```
 core/include, core/src   C++-Core (namespace hik) — die eigentliche Logik; dazu RemoteCamera,
                          CamWorker (Kamera-Prozess) und CamIpc (Protokoll); ImageConvert*
-                         (RGBA-Anzeigebild für ImgData.to_rgba, Kernel skalar/SSE4.1/NEON)
+                         (RGBA-Anzeigebild für ImgData.to_rgba, Kernel skalar/SSE4.1/NEON);
+                         PolarMosaic (Polarisationsmosaik → 4 Kanäle, einzige Stelle mit dem Winkelmuster);
+                         DahengCamera, GxDevice, GxError (nur in hikcam_daheng)
 core/worker/             main() der Kamera-Prozesse, ein Programm je SDK: uc2_cam_worker (ohne SDK),
-                         uc2_cam_worker_mvs (HikRobot, auch Suche); beide Konfigurationswege
+                         uc2_cam_worker_mvs (HikRobot, auch Suche), uc2_cam_worker_daheng (ebenso für
+                         Daheng); beide Konfigurationswege
 bindings/hik_py.cpp      pybind11-Modul `_hik`
 python/uc2_cam_py/       Python-Paket: camera.py (Camera, create_camera), data.py (ImgData,
-                         ImgMetaData), hikrobot.py/v4l2.py/simulated.py (je ein Vendor,
+                         ImgMetaData), hikrobot.py/daheng.py/v4l2.py/simulated.py (je ein Vendor,
                          `@register_vendor`), defaults.py, _callback.py (Bild-Callback),
                          _preview.py (Fenster für debug_window), _logging.py (Log-Forwarder),
                          _process.py (startet den Kamera-Prozess, SDK_WORKERS), _sdk_env.py (dessen Umgebung),
@@ -1853,12 +1933,14 @@ Docs/                    UC2_cam_py_interface.md (Spezifikation), RingBuff_REF.m
 VERSION                  die Versionsnummer (SemVer), einzige Quelle; CHANGELOG.md je Version
 CMakePresets.json        Build-Varianten debug | profile | asan | tsan → build/<preset>
 core/cmake/              HikTooling.cmake: Schalter HIK_SANITIZERS, HIK_PROFILING;
-                         UC2Version.cmake: liest VERSION → UC2_CAM_VERSION
+                         UC2Version.cmake: liest VERSION → UC2_CAM_VERSION; MvsProbe.cmake; DahengSdk.cmake
+                         (DAHENG_ROOT, HIK_DAHENG) und DahengProbe.cmake
 tools/                   analyze.sh (valgrind/perf), Suppressions für Sanitizer und valgrind,
-                         devtasks/ (uv run main | py_tests | c_tests | all_tests | fetch_mvs)
+                         devtasks/ (uv run main | py_tests | c_tests | all_tests | fetch_mvs | fetch_daheng)
 External/hik/            HikRobot-Pakete (Zips) und daraus das SDK in MVS/ — beides nicht in Git,
                          nur README.md; installiert landet die Laufzeit in uc2_cam_py/_mvs/
-External/daheng/         Daheng-Pakete (Galaxy-SDK, x86 und ARM64), nicht in Git, noch ungenutzt
+External/daheng/         dasselbe für Daheng: Zips und daraus das Galaxy-SDK in Galaxy/<x86_64|aarch64>/;
+                         nur README.md in Git; installiert: uc2_cam_py/_daheng/
 .claude/STATUS.md        dieses Dokument; openPoints.md: alle offenen Punkte
 ```
 
@@ -1874,10 +1956,12 @@ Kamera-Prozess (cameraWorkerMain) ─→ CameraBase ─→ RingBuffer + FileStre
    uc2_cam_worker     ─→ hikcam_core ─┬─→ V4l2Camera ─→ V4l2Device ─→ Kernel (/dev/videoN)
                                       └─→ SimCamera
    uc2_cam_worker_mvs ─→ hikcam_mvs  ─→ HikCamera ─→ MvsCamera ─→ MVS-SDK
+   uc2_cam_worker_daheng ─→ hikcam_daheng ─→ DahengCamera ─→ GxDevice ─→ Galaxy-SDK
 ```
 
 **Regel:** Ein Kamera-SDK wird nur im Programm seines Herstellers gelinkt, nie in `_hik` oder `hikcam_core`.
-`test_the_application_and_other_vendors_never_load_the_sdk` prüft das an `/proc/<pid>/maps`.
+Keine Datei des einen Herstellers bindet eine des anderen ein. `test_the_application_and_other_vendors_never_load_the_sdk`
+(an `/proc/<pid>/maps`) und `test_every_program_loads_only_the_sdk_of_its_own_vendor` prüfen das.
 
 ---
 
@@ -1899,7 +1983,7 @@ Kamera-Prozess (cameraWorkerMain) ─→ CameraBase ─→ RingBuffer + FileStre
   davor 2.2.1 nur 3.12). Entwickelt wird mit 3.13 (`.python-version`). Die Syntax bleibt auf 3.12,
   das ist das Ruff-Ziel (Untergrenze): `X | None`, `list[...]`, `Self`, keine `typing.Optional`/`List`.
   Vor einem Release laufen die Python-Tests mit `uv run py_versions` unter allen vier Versionen.
-  `uvx ruff check python/ tests/` muss sauber sein; Regeln in `pyproject.toml` `[tool.ruff]`.
+  `uvx ruff check python/ tests/ tools/ Examples/` muss sauber sein; Regeln in `pyproject.toml` `[tool.ruff]`.
 
 ---
 
@@ -1911,11 +1995,18 @@ angegebenen Abschnitt:
 | Fallstrick | Details |
 |---|---|
 | **Die Umgebung eines MVS-Installers zieht nach `/opt/MVS`.** `~/.bashrc`/`~/.profile` exportieren `LD_LIBRARY_PATH=/opt/MVS/lib/...`, `MVCAM_*` und `ALLUSERSPROFILE=/opt/MVS/MVFG`. Gegenmittel: `--disable-new-dtags` (DT_RPATH vor `LD_LIBRARY_PATH`) an allem, was `hikcam_mvs` linkt; `_process.py` startet `uc2_cam_worker_mvs` mit den Variablen aus `_sdk_env.mvs_environment()`. `ALLUSERSPROFILE` (GenICam-Cache) liest das SDK schon beim Laden der Bibliothek, im laufenden Prozess ist es dafür zu spät. Die Umgebung der Anwendung bleibt unberührt. Prüfen: `uc2_cam_worker_mvs --sdk-path`, auch ohne Kamera; Tests in `tests/test_hik.py`. | oben, Eintrag 2026-10-25 |
+| **Daheng: 400 MB/s verlieren Bilder.** Der Sensor ist dann schneller als USB3 (79,18 gegen 79,10 Bilder/s), die Kamera lässt etwa jedes 1090. Bild aus. `link_throughput_mb_per_s=395` ist verlustfrei (78,8 Bilder/s). Ab Werk stehen 300 MB/s (59,8). | Eintrag „Daheng-Kameras …“ |
+| **Eine Daheng-Kamera behält ihre Einstellungen bis zum Ausstecken.** Pixelformat, Datenrate, ROI, Belichtung usw. gelten beim nächsten Öffnen weiter, auch nach einem Test. Tests müssen deshalb setzen, was sie brauchen (`_open_daheng` in `tests/conftest.py`). | `DahengCamera.cpp` |
+| **Gleiche GenICam-Namen, andere Zahlen.** Die Enum-Werte von `ExposureAuto`, `GainAuto` usw. bedeuten bei Daheng etwas anderes als bei HikRobot. Bei Daheng über den Namen setzen. | `GxDevice.h` |
+| **`libgxiapi.so` hat keinen SONAME und sucht ihre eigenen Bibliotheken nur über den Pfad des Programms.** Deshalb `IMPORTED_NO_SONAME` und DT_RPATH (`--disable-new-dtags`); mit RUNPATH startet `uc2_cam_worker_daheng` nicht. | `DahengSdk.cmake` |
+| **Das Galaxy-SDK schreibt `<hash>.cache` neben seine Bibliothek** (`_daheng/lib/…`, bzw. `External/daheng/…` im Build-Baum). Nicht umlenkbar, harmlos; ohne die Datei dauert das Öffnen 1,4 statt 0,5 s. | `External/daheng/README.md` |
+| **Binning mischt die Polarisationswinkel** (die Kamera fasst direkte Nachbarn zusammen). Im 4-Kanal-Modus ist es deshalb gesperrt und wird beim Öffnen auf 1 gesetzt, ebenso Dezimierung und Spiegelung. | `DahengCamera.cpp` |
+| **Pi 5: Das Galaxy-SDK lädt nur mit 4-KB-Seiten** (`kernel=kernel8.img`). | openPoints.md, ARM-Checkliste §9.1 |
 | **ROI/Binning während der Aufnahme starten die Session neu.** Der Ring Buffer friert seine Geometrie ein; `CameraBase` stoppt, ändert, startet neu → neuer Ring, neue `.uc2rb`-Datei. Jeder `start()` legt ohnehin einen neuen Ring an. | §13 |
 | **Catch2 definiert `INFO`/`WARN` als Makros.** In Tests `hikLog.h` vor Catch2 einbinden und `(hik::INFO)(...)` schreiben, sonst zerlegt der Präprozessor Definition bzw. Aufruf. | `core/tests/test_log.cpp` |
 | **Der Payload-Datenwettlauf im Ring Buffer ist Absicht.** Im `FullPolicy::Overwrite` kann ein Consumer Bytes lesen, die der Producer gerade überschreibt; `ReadHandle::stillValid()` ist der Weg, das zu erfahren. TSan, helgrind und drd melden es; für die MT-Tests ist es in `tools/sanitizers/tsan.supp` bzw. `tools/valgrind/hik.supp` gezielt unterdrückt (Docs/Tooling.md §5). `FullPolicy::Wait` vermeidet es ganz. | §11.1 |
 | **Der Speicherblock des Ring Buffers muss zeigerfrei, vtable-frei und POD bleiben** — darauf beruht, dass die Anwendung ihn aus dem Kamera-Prozess abbildet. `static_assert`s in `UC2_RingBuff.cpp` sichern das ab. Jede Layoutänderung erhöht `kLayoutVersion` (heute 2), sonst weist `attach()` sie nicht ab. | §7.1, Docs/RingBuff_REF.md §12 |
-| **Der Kamera-Code läuft standardmäßig in einem anderen Prozess.** Breakpoints in `CameraBase`/`HikCamera`/Ring-Producer/Writer trifft gdb unter `python -m uc2_cam_py` nicht mehr — `gdb -p <process_id>`, bei Simulated und V4L2 auch `separate_process=False` (HikRobot: `ValueError`). Ebenso läuft ein SDK-Absturz dort, nicht in Python. | README „Debugging“ |
+| **Der Kamera-Code läuft standardmäßig in einem anderen Prozess.** Breakpoints in `CameraBase`/`HikCamera`/Ring-Producer/Writer trifft gdb unter `python -m uc2_cam_py` nicht mehr — `gdb -p <process_id>`, bei Simulated und V4L2 auch `separate_process=False` (HikRobot, Daheng: `ValueError`). Ebenso läuft ein SDK-Absturz dort, nicht in Python. | README „Debugging“ |
 | **Ein alter Worker und ein neues Paket können dieselbe Version melden** (solange `VERSION` zwischen Releases gleich bleibt). Unterscheiden kann sie nur `ipc::kProtocolVersion` (heute 6): bei jeder Änderung an den Nachrichten erhöhen. | `CamIpc.h` |
 | **Jeder fd der Anwendung zum Kamera-Prozess muss CLOEXEC sein** (Socket, memfd, empfangene fds über `MSG_CMSG_CLOEXEC`). Erbt ein zweiter Kamera-Prozess das Socket-Ende des ersten, sieht der erste nie EOF, wenn die Anwendung stirbt. **Kein `PR_SET_PDEATHSIG`:** Es feuert, wenn der *Thread* endet, der gestartet hat — eine Kamera aus einem kurzlebigen Python-Thread würde sterben. Das Ende der Anwendung erkennt der Kamera-Prozess am Socket-EOF. | `RemoteCamera::spawn()`, `CamWorker.h` |
 | **Die SIMD-Kernel von `to_rgba` müssen bitgleich zum skalaren Code bleiben.** Gleiche float-Operationen in gleicher Reihenfolge, Wandlung durch Abschneiden, kein FMA (`-ffp-contract=off` für alle `ImageConvert*.cpp`, kein `vfmaq`); Reste über die Element-Funktionen aus `ImageConvertKernels.h`. `[convert][simd]` prüft es mit `memcmp`. **Kein STL in `ImageConvert_sse41.cpp`/`_neon.cpp`:** nur `-msse4.1` für diese eine Datei; eine dort übersetzte Inline-Funktion aus einem C++-Header könnte der Linker sonst für andere Dateien nehmen. | `core/src/ImageConvertKernels.h` |
@@ -1928,13 +2019,15 @@ Kurzbefehle (Entwickler-Paket `tools/devtasks`, nur in der `dev`-Gruppe, nicht i
 
 ```bash
 uv run main                       # Kamera wählen, Live-Bild im Debugfenster (= python -m uc2_cam_py)
-uv run py_tests [pytest-Args]     # 575 Tests (Hardware überspringt sich ohne Kamera)
+uv run py_tests [pytest-Args]     # 725 Tests (Hardware überspringt sich ohne Kamera)
 uv run c_tests [ctest-Args]       # build/debug ggf. konfigurieren, bauen, ctest --preset debug
 uv run all_tests                  # beides; beide laufen immer, Exit-Code ≠ 0 bei einem Fehlschlag
 uv run py_versions [3.N …] [pytest-Args]   # pytest unter 3.12 … 3.15, je eine venv in build/venv-py<v>
 uv run py_tests -m v4l2           # nur die Webcam; Gerät: UC2_V4L2_DEVICE=/dev/v4l/by-id/…, sonst die erste
 build/debug/core/tests/hikcam_core_tests "[v4l2]"   # C++-Tests der V4L2-Schicht (mit Gerät auch [hardware])
 build/debug/core/tests/hikcam_mvs_tests             # C++-Tests mit MVS-SDK (hikcam_core_tests läuft ohne)
+build/debug/core/tests/hikcam_daheng_tests          # C++-Tests mit Galaxy-SDK
+uv run pytest -m hardware -k aheng                  # nur die Daheng-Kamera
 ```
 
 `py_versions` liest die Versionen aus `requires-python` (Form `>=3.A,<3.B`). Je Version:
@@ -1954,17 +2047,17 @@ Es gibt zwei Konfigurationswege, und **beide müssen funktionsfähig bleiben**:
 # Vier Presets, je ein Baum build/<preset>: debug (Standard, mit Python-Modul),
 # profile (-O2 -g + Frame Pointer), asan (ASan+UBSan+LSan), tsan. Details: Docs/Tooling.md.
 cmake --preset debug && cmake --build --preset debug
-ctest --preset debug              # 200 Tests; ebenso --preset asan / tsan / profile
+ctest --preset debug              # 223 Tests; ebenso --preset asan / profile; tsan 215 (Docs/Tooling.md)
 
 # Nur der Core, ohne Python-Modul und ohne Programme — schnellere Iteration auf der C++-Seite.
 # Sanitizer/Profiling hier per -DHIK_SANITIZERS="address;undefined"|thread bzw. -DHIK_PROFILING=ON.
 cmake -S core -B build/core -G Ninja -DHIK_BUILD_TESTS=ON
 cmake --build build/core -j8
-ctest --test-dir build/core       # 193 Tests (ohne [hardware])
+ctest --test-dir build/core       # 212 Tests (ohne [hardware])
 
-# Ohne MVS-SDK (wie ein frischer Checkout): nur Simulated und V4L2, 177 Tests.
-# HIK_MVS=AUTO|ON|OFF, ebenso HIK_V4L2.
-cmake -S core -B build/core-nomvs -G Ninja -DHIK_BUILD_TESTS=ON -DHIK_MVS=OFF
+# Ohne Kamera-SDK (wie ein frischer Checkout): nur Simulated und V4L2, 189 Tests.
+# HIK_MVS=AUTO|ON|OFF, ebenso HIK_DAHENG und HIK_V4L2.
+cmake -S core -B build/core-nosdk -G Ninja -DHIK_BUILD_TESTS=ON -DHIK_MVS=OFF -DHIK_DAHENG=OFF
 
 # Analyse (valgrind, perf/hotspot, callgrind/kcachegrind, c2c): tools/analyze.sh, siehe Docs/Tooling.md.
 
@@ -1996,7 +2089,8 @@ Tags: `[ring]` `[policy]` `[seqlock]` `[vtable]` `[stream]` `[mt]` `[time]` `[ca
 
 pytest-Marker: `hardware` (echte Kamera, sonst übersprungen), `display` (Vorschaufenster,
 ohne DISPLAY/WAYLAND_DISPLAY übersprungen). Die Fixture `camera` in `tests/conftest.py` läuft
-parametrisiert für `Simulated` und `HikRobot`.
+parametrisiert für Simulated (eigener Prozess, im selben Prozess, 4 Kanäle), HikRobot, Daheng (4 Kanäle
+und Mosaik) und V4L2 (beide Prozessmodelle). Ohne das Gerät überspringen sich die Fälle.
 
 **Das MVS-SDK ist optional (seit 1.0.1).** Es liegt im Projekt unter `External/hik/MVS` (nicht in
 Git): HikRobot-Zips nach `External/hik/`, dann `uv run fetch_mvs` (siehe `External/hik/README.md`).
@@ -2005,6 +2099,12 @@ loggt einen ERROR; mit `-DHIK_MVS=ON` bricht CMake stattdessen ab. `/opt/MVS` un
 `$MVCAM_SDK_PATH` werden **nicht** gelesen; nur `-DMVS_ROOT=/pfad` überschreibt bewusst.
 Aktuell MVS 5.1.1 = SDK 4.9.0.3, x86_64 (`lib/64`) und aarch64 (`lib/aarch64`), Auswahl nach
 `CMAKE_SYSTEM_PROCESSOR`.
+
+**Das Galaxy-SDK (Daheng) ist genauso optional**, mit denselben Regeln: Zips nach `External/daheng/`, dann
+`uv run fetch_daheng`; `-DDAHENG_ROOT=/pfad` (Ordner mit `inc/` und `lib/x86_64` bzw. `lib/armv8`),
+`-DHIK_DAHENG=AUTO|ON|OFF`. Je Architektur gibt es einen eigenen Baum, denn die Pakete sind verschieden alt
+(x86 2.6, ARM 2.4) und die Header unterscheiden sich. Unterschied zu MVS: Fehlt es, gibt es beim Import
+keinen ERROR, nur INFO. `Galaxy_camera.run` nie ausführen (root, kopiert nach `/usr/lib`).
 
 ### Test-Konventionen
 

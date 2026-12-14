@@ -1,13 +1,17 @@
-"""The developer commands ``uv run main | py_tests | c_tests | all_tests | py_versions`` (tools/devtasks)."""
+"""The developer commands ``uv run main | py_tests | c_tests | all_tests | py_versions | fetch_*`` (tools/devtasks)."""
 
 from __future__ import annotations
 
+import io
 import sys
+import tarfile
+import zipfile
 from importlib.metadata import entry_points
 from pathlib import Path
 
 import pytest
 import uc2_devtasks
+from uc2_devtasks import daheng
 
 
 def test_the_commands_are_registered() -> None:
@@ -15,6 +19,8 @@ def test_the_commands_are_registered() -> None:
     assert scripts["main"] == "uc2_cam_py.__main__:main"
     for name in ("py_tests", "c_tests", "all_tests", "py_versions"):
         assert scripts[name] == f"uc2_devtasks:{name}"
+    assert scripts["fetch_mvs"] == "uc2_devtasks.mvs:main"
+    assert scripts["fetch_daheng"] == "uc2_devtasks.daheng:main"
 
 
 def test_the_project_root_is_found() -> None:
@@ -82,3 +88,72 @@ def test_a_version_outside_requires_python_is_refused() -> None:
 def test_each_version_gets_its_own_environment_in_build() -> None:
     root = Path(__file__).resolve().parents[1]
     assert uc2_devtasks._venv("3.14") == root / "build" / "venv-py3.14"
+
+
+# ------------------------------------------------------------------ fetch_daheng
+
+def _galaxy_package(folder: Path, name: str, files: dict[str, bytes], marker: bytes = b"__ARCHIVE_FOLLOWS__\n") -> None:
+    """A package like Daheng's: a ZIP with an installer script that has a tar.gz behind its marker line."""
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+        for path, content in files.items():
+            info = tarfile.TarInfo(path)
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+    with zipfile.ZipFile(folder / name, "w") as zf:
+        zf.writestr("Galaxy/Galaxy_camera.run", b"#!/bin/sh\necho installer; exit 1\n" + marker + archive.getvalue())
+        zf.writestr("Galaxy/README", b"")
+
+
+def _galaxy_tree(lib_dir: str, header: bytes = b"// header") -> dict[str, bytes]:
+    return {
+        "Galaxy_camera/inc/GxIAPI.h": header,
+        f"Galaxy_camera/lib/{lib_dir}/libgxiapi.so": b"api",
+        f"Galaxy_camera/lib/{lib_dir}/GxU3VTL.cti": b"usb",
+        f"Galaxy_camera/lib/{lib_dir}/libavcodec.so": b"viewer",
+        "Galaxy_camera/lib/x86/libgxiapi.so": b"32 bit",
+        "Galaxy_camera/License/LICENSE": b"license",
+        "Galaxy_camera/bin/GalaxyView": b"viewer",
+    }
+
+
+@pytest.fixture
+def daheng_folder(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setattr(daheng, "_root", lambda: tmp_path)
+    folder = tmp_path / "External" / "daheng"
+    folder.mkdir(parents=True)
+    return folder
+
+
+def test_fetch_daheng_extracts_one_tree_per_architecture(daheng_folder, capsys) -> None:
+    _galaxy_package(daheng_folder, "Galaxy_Linux-x86_Gige-U3_32bits-64bits_2.5.1.1.zip", _galaxy_tree("x86_64", b"old"))
+    _galaxy_package(daheng_folder, "Galaxy_Linux-x86_Gige-U3_32bits-64bits_2.10.1.1.zip", _galaxy_tree("x86_64", b"new"))
+    _galaxy_package(daheng_folder, "Galaxy_Linux-arm64_Gige-U3_2.4.2.3.zip", _galaxy_tree("armv8"))
+    assert daheng.main() == 0
+    root = daheng_folder / "Galaxy"
+    files = {str(p.relative_to(root / "x86_64")) for p in (root / "x86_64").rglob("*") if p.is_file()}
+    assert files == {"inc/GxIAPI.h", "lib/x86_64/libgxiapi.so", "lib/x86_64/GxU3VTL.cti", "License/LICENSE", "VERSION"}
+    assert (root / "x86_64/inc/GxIAPI.h").read_bytes() == b"new"          # 2.10 is newer than 2.5
+    assert (root / "x86_64/VERSION").read_text() == "sdk=2.10.1.1\n"
+    assert (root / "aarch64/lib/armv8/libgxiapi.so").is_file()
+    assert not (daheng_folder / "Galaxy.partial").exists()
+    assert "aarch64 2.4.2.3" in capsys.readouterr().out
+
+
+def test_fetch_daheng_keeps_the_old_tree_if_a_package_is_unusable(daheng_folder, capsys) -> None:
+    assert daheng.main() == 1                                             # no package at all
+    assert "no Galaxy Linux package" in capsys.readouterr().out
+    (daheng_folder / "Galaxy").mkdir()
+    (daheng_folder / "Galaxy" / "keep").write_text("")
+    _galaxy_package(daheng_folder, "Galaxy_Linux-arm64_Gige-U3_2.4.2.3.zip", {"Galaxy_camera/inc/GxIAPI.h": b""})
+    assert daheng.main() == 1
+    assert "holds no lib/armv8/libgxiapi.so" in capsys.readouterr().out
+    _galaxy_package(daheng_folder, "Galaxy_Linux-arm64_Gige-U3_2.4.2.4.zip", _galaxy_tree("armv8"), marker=b"")
+    assert daheng.main() == 1                                             # no archive in the installer
+    assert (daheng_folder / "Galaxy" / "keep").exists()
+    assert not (daheng_folder / "Galaxy.partial").exists()
+
+
+def test_fetch_daheng_takes_no_path_outside_its_folder() -> None:
+    for name in ("../../etc/passwd", "Galaxy_camera/inc/../../x.h", "/etc/passwd", "Galaxy_camera/inc/sub/x.h"):
+        assert daheng._target(name, "x86_64") is None, name

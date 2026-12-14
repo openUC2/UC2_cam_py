@@ -311,6 +311,48 @@ TEST_CASE("a simulated camera runs in its own process", "[worker]")
     cam->close();   // idempotent
 }
 
+TEST_CASE("an unplugged camera stops running here without any call to its process", "[worker]")
+{
+    RemoteCamera cam(UC2_CAM_UNPLUG_WORKER_PATH, "Unplugged", "", "", -1, {});
+    cam.setBufferConfig(buffer(8));
+    REQUIRE(cam.start());
+    REQUIRE(cam.ring());
+    CHECK(cam.isRunning());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (cam.isRunning() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK_FALSE(cam.isRunning());
+    CHECK_FALSE(cam.isLost());   // the process is fine, only its camera is gone
+    CHECK(processExists(cam.pid()));
+    CHECK(cam.start());          // plugged in again (a camera that can resume, like a webcam)
+    CHECK(cam.isRunning());
+}
+
+TEST_CASE("a new geometry never looks like the end of the acquisition", "[worker][mt]")
+{
+    auto cam = openSim();
+    cam->setBufferConfig(buffer(8));
+    REQUIRE(cam->start());
+    REQUIRE(cam->ring());
+    std::atomic<bool> done{ false };
+    std::atomic<int>  gaps{ 0 };
+    std::thread watcher([&] {
+        while (!done.load())
+        {
+            if (!cam->isRunning()) { ++gaps; }
+        }
+    });
+    for (int i = 0; i < 20; ++i)   // each one ends a session and starts the next
+    {
+        CHECK(cam->setRoi(hik::SensorRoi{ 0, 0, i % 2 == 0 ? 200 : 400, 100 }));
+    }
+    done = true;
+    watcher.join();
+    CHECK(gaps.load() == 0);
+}
+
 TEST_CASE("opening errors arrive as the exception types of the in-process path", "[worker]")
 {
     CHECK_THROWS_AS(RemoteCamera(kWorker, "NoSuchVendor", "", "", -1, {}), std::invalid_argument);
@@ -320,8 +362,9 @@ TEST_CASE("opening errors arrive as the exception types of the in-process path",
                     std::invalid_argument);
     CHECK_THROWS_AS(RemoteCamera(kWorker, "Simulated", "", "", -1, { { "sensor_width", "-3" } }),
                     std::invalid_argument);
-    // Cameras with an SDK have a program of their own (test_worker_mvs.cpp).
+    // Cameras with an SDK have a program of their own (test_worker_mvs.cpp, test_worker_daheng.cpp).
     CHECK_THROWS_AS(RemoteCamera(kWorker, "HikRobot", "", "", -1, {}), std::invalid_argument);
+    CHECK_THROWS_AS(RemoteCamera(kWorker, "Daheng", "", "", -1, {}), std::invalid_argument);
     CHECK_THROWS_AS(RemoteCamera("/nonexistent/uc2_cam_worker", "Simulated", "", "", -1, {}),
                     std::runtime_error);
 }
