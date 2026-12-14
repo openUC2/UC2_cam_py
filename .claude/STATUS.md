@@ -45,7 +45,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ### Ringpuffer voll: `wait` ist der Standard, Callback hält keine Slots mehr, Verlustwarnung für HikRobot — 2026-12-14
 
-**Implementiert:** ja · **Committet:** nein
+**Implementiert:** ja · **Committet:** ja (`b055b45`)
 
 - **Plan:** `~/.claude/plans/dynamic-sauteeing-mist-of-3c1e65c1-c569-4e1e-ba75-82adf374a3c1.md`,
   freigegeben am 2026-12-14.
@@ -82,7 +82,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 - **Geprüft** (x86, Fedora, USB-Webcam als V4L2-Gerät):
   - `uv run all_tests`: C++ 197/197 (davon die HikRobot-Tests übersprungen), Python 512 bestanden,
     50 übersprungen. Die V4L2-Hardwaretests liefen mit, auch die Verlustwarnung unter `wait`.
-  - `uv run py_versions` (3.12–3.15): @@PYV@@
+  - `uv run py_versions` (3.12–3.15): je 512 bestanden, 50 übersprungen.
   - `build/core` 190/190, `build/core-nomvs` 175/175, `ctest --preset asan` 197/197,
     `ctest --preset tsan -R "shm|ring|worker|ait|camera|Gap"` 60/60.
   - Keine Compiler-Warnungen; `uvx ruff check python tests Examples tools` sauber.
