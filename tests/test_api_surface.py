@@ -100,7 +100,13 @@ def test_create_camera_signature() -> None:
 def test_debug_window_is_the_only_way_to_a_window() -> None:
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module("uc2_cam_py.preview")
-    assert "display" not in inspect.signature(uc2_cam_py.run_connection_test).parameters
+
+
+@pytest.mark.parametrize("name", ["list_devices", "DeviceInfo", "run_connection_test", "initialize", "finalize"])
+def test_the_hikrobot_only_functions_are_gone(name: str) -> None:
+    """list_cameras() finds every vendor's cameras; nothing needs the SDK in this process."""
+    assert name not in uc2_cam_py.__all__
+    assert not hasattr(uc2_cam_py, name)
 
 
 def test_all_exports_exist() -> None:

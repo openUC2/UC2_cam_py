@@ -73,7 +73,7 @@
         },
         {
             // Debugs whatever target is selected as "launch target" in the CMake
-            // Tools status bar (e.g. hikcam_core_tests, HikStandAlone), from the
+            // Tools status bar (e.g. hikcam_core_tests, RingBuffExample), from the
             // active preset's build tree. CMake Tools builds it first.
             "name": "Debug C++ (CMake launch target)",
             "type": "cppdbg",

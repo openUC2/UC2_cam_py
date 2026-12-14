@@ -37,7 +37,7 @@ std::string sdkLibDir()
 // The plug-ins are found next to libMvCameraControl anyway; these only matter
 // for the SDK's remaining look-ups. ALLUSERSPROFILE (the GenICam XML cache) is
 // not set here - the SDK reads it while the library loads, before any of our
-// code runs, so the Python package sets it before it imports _hik.
+// code runs, so the Python package hands it to the camera process it starts.
 void setupSdkEnv()
 {
     const std::string lib = sdkLibDir();
@@ -51,20 +51,6 @@ void setupSdkEnv()
     setenv("MVCAM_COMMON_RUNENV", (root + "/lib").c_str(), 1);
     setenv("MVCAM_GENICAM_CLPROTOCOL", (root + "/lib/CLProtocol").c_str(), 1);
     DBG("Using the MVS SDK in " + root);
-}
-
-// Preload the SDK renderer so the live display works without LD_LIBRARY_PATH.
-// libMvCameraControl loads its renderer via dlopen("libMVRender.so") (bare
-// soname), which only resolves when the MVS lib dir is on the loader path.
-// Loading it here by absolute path with RTLD_GLOBAL makes the SDK's later
-// dlopen reuse the already-loaded object (matched by SONAME). Best effort:
-// failure just means the preview window is unavailable.
-void preloadRenderLib()
-{
-    std::string path = sdkLibDir() + "/libMVRender.so";
-    void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL);
-    if (h != nullptr) { DBG("Loaded SDK renderer from: " + path); }
-    else              { DBG("SDK renderer unavailable: " + std::string(dlerror()));}
 }
 
 // Interpret a fixed-size unsigned char[] field as a trimmed std::string.
@@ -86,18 +72,6 @@ std::string formatIp(unsigned int ip)
                   (ip >> 24) & 0xff, (ip >> 16) & 0xff,
                   (ip >> 8) & 0xff, ip & 0xff);
     return buf;
-}
-
-MV_SAVE_IAMGE_TYPE toSdkFormat(SaveFormat f)
-{
-    switch (f)
-    {
-    case SaveFormat::Bmp:  return MV_Image_Bmp;
-    case SaveFormat::Jpeg: return MV_Image_Jpeg;
-    case SaveFormat::Png:  return MV_Image_Png;
-    case SaveFormat::Tiff: return MV_Image_Tif;
-    }
-    return MV_Image_Bmp;
 }
 
 // Reference held by initSdk() and released by finalizeSdk(), so callers that
@@ -129,7 +103,6 @@ std::shared_ptr<MvsSdk> MvsSdk::acquire()
         ERR("MV_CC_Initialize failed: " + mvsErrorLabel(ret));
         return nullptr;
     }
-    preloadRenderLib();
     DBG("SDK initialized successfully.");
 
     // Not make_shared: the constructor is private.
@@ -409,59 +382,6 @@ void MvsCamera::freeFrame(MV_FRAME_OUT& frame)
     {
         MV_CC_FreeImageBuffer(m_handle, &frame);
     }
-}
-
-bool MvsCamera::displayFrame(void* windowHandle, const MV_FRAME_OUT& frame)
-{
-    if (m_handle == nullptr || windowHandle == nullptr || frame.pBufAddr == nullptr)
-    {
-        return false;
-    }
-
-    MV_CC_IMAGE image;
-    std::memset(&image, 0, sizeof(image));
-    image.nWidth      = frame.stFrameInfo.nExtendWidth;
-    image.nHeight     = frame.stFrameInfo.nExtendHeight;
-    image.enPixelType = frame.stFrameInfo.enPixelType;
-    image.pImageBuf   = frame.pBufAddr;
-    image.nImageLen   = frame.stFrameInfo.nFrameLenEx;
-
-    // enRenderMode 0 => OpenGL on Linux (SDK default).
-    int ret = MV_CC_DisplayOneFrameEx2(m_handle, windowHandle, &image, 0);
-    if (ret != MV_OK)
-    {
-        ERR("MV_CC_DisplayOneFrameEx2 failed: " + mvsErrorLabel(ret));
-        return false;
-    }
-    return true;
-}
-
-bool MvsCamera::saveFrame(const MV_FRAME_OUT& frame, const std::string& path, SaveFormat format)
-{
-    if (m_handle == nullptr || frame.pBufAddr == nullptr)
-    {
-        return false;
-    }
-
-    MV_SAVE_IMAGE_TO_FILE_PARAM_EX param;
-    std::memset(&param, 0, sizeof(param));
-    param.nWidth      = frame.stFrameInfo.nExtendWidth;
-    param.nHeight     = frame.stFrameInfo.nExtendHeight;
-    param.enPixelType = frame.stFrameInfo.enPixelType;
-    param.pData       = frame.pBufAddr;
-    param.nDataLen    = static_cast<unsigned int>(frame.stFrameInfo.nFrameLenEx);
-    param.enImageType = toSdkFormat(format);
-    param.pcImagePath = const_cast<char*>(path.c_str());
-    param.nQuality    = 90;   // used for JPEG only
-    param.iMethodValue = 1;   // balanced Bayer interpolation
-
-    int ret = MV_CC_SaveImageToFileEx(m_handle, &param);
-    if (ret != MV_OK)
-    {
-        ERR("MV_CC_SaveImageToFileEx failed: " + mvsErrorLabel(ret));
-        return false;
-    }
-    return true;
 }
 
 // ---------------------------------------------------------------------------

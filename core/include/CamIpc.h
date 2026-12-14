@@ -8,7 +8,7 @@
 
 /// @file CamIpc.h
 /// @brief Message format between the application process (RemoteCamera) and a
-///        camera process (uc2_cam_worker).
+///        camera process (uc2_cam_worker, uc2_cam_worker_mvs).
 ///
 /// Transport is a `socketpair(AF_UNIX, SOCK_SEQPACKET)`: one message per
 /// datagram, never split or merged, delivered in order, and end-of-file as soon
@@ -25,10 +25,11 @@ namespace hik {
 namespace ipc {
 
 static const uint32_t kMagic           = 0x43324355u;   ///< "UC2C" in memory order
-static const uint16_t kProtocolVersion = 5;   ///< 2: Hello carries the software version; 3: SetBufferConfig carries writeStats;
+static const uint16_t kProtocolVersion = 6;   ///< 2: Hello carries the software version; 3: SetBufferConfig carries writeStats;
                                               ///< 4: SetBufferConfig carries the full policy and its wait timeout;
                                               ///< 5: temperature (Capability::Temperature, Quantity::TemperatureC /
-                                              ///<    TemperatureSetpointC, DisableCooling, TemperatureReached)
+                                              ///<    TemperatureSetpointC, DisableCooling, TemperatureReached);
+                                              ///< 6: ListDevices
 static const size_t   kHeadBytes       = 16;
 static const size_t   kMaxMessageBytes = 64 * 1024;     ///< far above the largest message (an 8 KiB comment)
 
@@ -80,7 +81,9 @@ enum class Op : uint16_t
     SimExposureAuto,    ///< -> flag                      (Simulated only)
     SimGainAuto,        ///< -> flag                      (Simulated only)
     DisableCooling,     ///< -> flag
-    TemperatureReached  ///< -> flag known, flag reached
+    TemperatureReached, ///< -> flag known, flag reached
+    ListDevices         ///< str vendor, u32 log level -> u32 n, n x (str transport, str model,
+                        ///< str serial, str user name, str ip); needs no open camera
 };
 
 /// Argument of Op::CanSet.

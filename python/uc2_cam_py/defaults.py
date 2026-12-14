@@ -26,4 +26,5 @@ IMAGE_FILE_PATH: Path = Path.home() / "UC2_recordings"
 LOGGER_NAME: str = "uc2_cam_py"
 
 #: Run each camera in a process of its own (``create_camera(separate_process=None)``).
+#: HikRobot cameras need True: their SDK is never loaded into this process.
 SEPARATE_PROCESS: bool = True

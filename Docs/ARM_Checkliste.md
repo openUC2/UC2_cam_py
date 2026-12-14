@@ -89,7 +89,7 @@ ls External/hik/MVS/lib/aarch64/libMvCameraControl.so*
 - **Sonst:**
   - Meldet `fetch_mvs`, es gebe kein Paket: Der Dateiname muss unverändert
     `MVS-<Version>_Linux_aarch64_<Datum>.zip` lauten ([External/hik/README.md](../External/hik/README.md)).
-  - **Ohne SDK** weitermachen geht auch: Dann gibt es nur die simulierte Kamera, und §9 entfällt.
+  - **Ohne SDK** weitermachen geht auch: Dann gibt es nur die simulierte Kamera und USB-Webcams, und §9 entfällt.
     Alles andere ist trotzdem aussagekräftig.
 
 ## 4. Python-Paket

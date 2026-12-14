@@ -26,8 +26,7 @@ build-dir = "build/{wheel_tag}"
 wheel.packages = ["python/uc2_cam_py"]
 
 [tool.scikit-build.cmake.define]
-# The wheel only needs the extension module, not the example programs
-# (HikStandAlone would otherwise be installed into the wheel's bin/).
+# The wheel only needs the extension module and the camera processes, not the example programs.
 HIK_BUILD_EXAMPLES = "OFF"
 
 [tool.scikit-build.metadata.version]

@@ -38,13 +38,10 @@
 #include "V4l2Camera.h"
 #endif
 
-#if HIK_HAVE_MVS
-#include "CaptureApp.h"
-#include "HikCamera.h"
-#include "MvsCamera.h"
+#ifndef HIK_HAVE_MVS             // both set by CMakeLists.txt from core/CMakeLists.txt
+#define HIK_HAVE_MVS 0
 #endif
-
-#ifndef HIK_MVS_MISSING_REASON   // set by CMakeLists.txt from core/CMakeLists.txt
+#ifndef HIK_MVS_MISSING_REASON
 #define HIK_MVS_MISSING_REASON ""
 #endif
 
@@ -495,8 +492,9 @@ PYBIND11_MODULE(_hik, m)
     m.doc() = "Low-level bindings of the uc2_cam_py camera core (use uc2_cam_py.create_camera).";
     m.attr("__version__") = hik::version();   // from the file VERSION, compiled in
 
-    // Without the MVS SDK the package offers only the simulated camera: the
-    // HikRobot functions below then report that instead of failing to load.
+    // This module never loads a camera SDK: HikRobot cameras are only searched
+    // and opened in the camera process uc2_cam_worker_mvs, which exists if
+    // HAVE_MVS. Keep it that way for every other SDK.
     m.attr("HAVE_MVS") = static_cast<bool>(HIK_HAVE_MVS);
     m.attr("MVS_MISSING_REASON") = std::string(HIK_MVS_MISSING_REASON);   // "" with the SDK
     // V4L2 cameras (USB webcams): built wherever linux/videodev2.h is there.
@@ -504,7 +502,7 @@ PYBIND11_MODULE(_hik, m)
 
     // --- Devices -------------------------------------------------------------
     py::class_<hik::DeviceSummary>(m, "DeviceInfo",
-        "Description of one enumerated HikRobot camera (read-only).")
+        "Description of one camera found by list_remote_devices() (read-only).")
         .def_readonly("transport", &hik::DeviceSummary::transport,
                       "str: Transport layer, 'GigE' or 'USB3'.")
         .def_readonly("model_name", &hik::DeviceSummary::modelName, "str: Camera model name.")
@@ -521,90 +519,25 @@ PYBIND11_MODULE(_hik, m)
             return r + ">";
         });
 
-    m.def("list_devices",
-          [](const std::string& connection_type) {
-              std::vector<hik::DeviceSummary> out;
-#if HIK_HAVE_MVS
-              std::vector<hik::DeviceInfo> all;
-              {
-                  py::gil_scoped_release release;
-                  all = hik::listDevices();
-              }
-              for (const hik::DeviceInfo& d : all)
-              {
-                  if (connection_type.empty() || d.transport == connection_type)
-                  {
-                      out.push_back(d);   // the description, without the SDK's descriptor
-                  }
-              }
-#else
-              (void)connection_type;
-#endif
-              return out;
-          },
-          py::arg("connection_type") = std::string(),
-          "Enumerate the connected HikRobot cameras.\n\n"
-          "Args:\n"
-          "    connection_type (str): 'USB3', 'GigE' or '' for both (default).\n\n"
-          "Returns:\n"
-          "    list[DeviceInfo]: One entry per camera, in enumeration order. Always empty\n"
-          "    in a build without the MVS SDK.");
-
-    m.def("initialize",
-          []() {
-#if HIK_HAVE_MVS
-              return hik::MvsCamera::initSdk();
-#else
-              return false;
-#endif
-          },
-          "Initialise the MVS SDK (done automatically on import).\n\n"
-          "Returns:\n"
-          "    bool: True on success; always False without the MVS SDK.");
-    m.def("finalize",
-          []() {
-#if HIK_HAVE_MVS
-              hik::MvsCamera::finalizeSdk();
-#endif
-          },
-          "Release the explicit SDK reference taken by initialize().");
-    m.def("sdk_path",
-          []() {
-#if HIK_HAVE_MVS
-              return hik::MvsCamera::sdkPath();
-#else
-              return std::string();
-#endif
-          },
-          "str: Root of the MVS SDK this process loaded (diagnostics); '' without it.");
-
-    m.def("run_connection_test",
-          [](int index, long frames, const std::string& snapshot, bool display) -> int {
-#if HIK_HAVE_MVS
-              hik::CaptureOptions opts;
-              opts.index    = index;
-              opts.frames   = frames;
-              opts.snapshot = snapshot;
-              opts.display  = display;
+    m.def("list_remote_devices",
+          [](const std::string& worker_path, const std::string& vendor,
+             const std::map<std::string, std::string>& environment) {
+              const hik::RemoteCamera::Environment env(environment.begin(), environment.end());
               py::gil_scoped_release release;
-              return hik::runCapture(opts);
-#else
-              (void)index; (void)frames; (void)snapshot; (void)display;
-              throw std::runtime_error(
-                  "HikRobot cameras are not available: uc2_cam_py was built without the MVS SDK");
-#endif
+              return hik::RemoteCamera::listDevices(worker_path, vendor, env);
           },
-          py::arg("index") = -1, py::arg("frames") = 0, py::arg("snapshot") = std::string(),
-          py::arg("display") = true,
-          "Quick connection test: open a HikRobot camera, grab a few frames, optionally\n"
-          "show a preview and save a snapshot. A diagnostic tool, not the acquisition API.\n\n"
+          py::arg("worker_path"), py::arg("vendor"),
+          py::arg("environment") = std::map<std::string, std::string>(),
+          "Search for the cameras of a vendor with an SDK, in a camera process that ends again\n"
+          "afterwards.\n\n"
           "Args:\n"
-          "    index (int): Device index, or -1 to prompt on the terminal (default -1).\n"
-          "    frames (int): Stop after N frames, 0 = until Enter/window close (default 0).\n"
-          "    snapshot (str): Path for the first-frame snapshot; empty to skip.\n"
-          "    display (bool): Open a preview window when available (default True).\n\n"
+          "    worker_path (str): The camera process program of the vendor.\n"
+          "    vendor (str): 'HikRobot'.\n"
+          "    environment (dict[str, str]): Set for the camera process only.\n\n"
           "Returns:\n"
-          "    int: 0 on success, 2 if no camera was found, 1 on other errors.");
+          "    list[DeviceInfo]: One entry per camera, in enumeration (= index) order.\n\n"
+          "Raises:\n"
+          "    RuntimeError: The process cannot be started or the search fails.");
 
     // --- Logging -------------------------------------------------------------
     m.def("_set_log_forwarding",
@@ -749,15 +682,6 @@ PYBIND11_MODULE(_hik, m)
         "Vendor-neutral camera core (abstract). Units: ms, fps, dB, unbinned sensor pixels.");
     bindCameraApi(cameraBase);
 
-#if HIK_HAVE_MVS
-    py::class_<hik::HikCamera, hik::CameraBase, std::shared_ptr<hik::HikCamera>>(m, "HikCamera",
-        "HikRobot (MVS) camera. Raises ValueError (connection type), IndexError (index)\n"
-        "or RuntimeError (no such camera / cannot open). Missing without the MVS SDK.")
-        .def(py::init<const std::string&, const std::string&, int>(),
-             py::arg("connection_type") = std::string(), py::arg("serial") = std::string(),
-             py::arg("index") = -1, py::call_guard<py::gil_scoped_release>());
-#endif
-
     py::class_<hik::SimCamera, hik::CameraBase, std::shared_ptr<hik::SimCamera>>(m, "SimCamera",
         "Simulated camera producing a walking Gaussian spot (for tests without hardware).")
         .def(py::init([](const std::string& serial, const std::string& connection_type,
@@ -844,20 +768,24 @@ PYBIND11_MODULE(_hik, m)
 #endif
 
     py::class_<hik::RemoteCamera, std::shared_ptr<hik::RemoteCamera>> remote(m, "RemoteCamera",
-        "Camera in its own process (uc2_cam_worker): the same calls as CameraBase, frames read\n"
-        "zero-copy from the shared ring buffer. Raises like HikCamera/SimCamera when opening\n"
+        "Camera in its own process (uc2_cam_worker, uc2_cam_worker_mvs): the same calls as\n"
+        "CameraBase, frames read zero-copy from the shared ring buffer. Raises ValueError,\n"
+        "IndexError or RuntimeError (no such camera / cannot open) when opening\n"
         "fails, RuntimeError also if the camera process cannot be started.");
     remote.def(py::init([](const std::string& worker_path, const std::string& vendor,
                            const std::string& connection_type, const std::string& serial, int index,
-                           const std::map<std::string, std::string>& options) {
+                           const std::map<std::string, std::string>& options,
+                           const std::map<std::string, std::string>& environment) {
                  hik::RemoteCamera::Options opts(options.begin(), options.end());
+                 hik::RemoteCamera::Environment env(environment.begin(), environment.end());
                  py::gil_scoped_release release;
                  return std::make_shared<hik::RemoteCamera>(worker_path, vendor, connection_type,
-                                                            serial, index, opts);
+                                                            serial, index, opts, env);
              }),
              py::arg("worker_path"), py::arg("vendor"), py::arg("connection_type") = std::string(),
              py::arg("serial") = std::string(), py::arg("index") = -1,
-             py::arg("options") = std::map<std::string, std::string>());
+             py::arg("options") = std::map<std::string, std::string>(),
+             py::arg("environment") = std::map<std::string, std::string>());
     bindCameraApi(remote);
     remote
         .def_property_readonly("pid", [](const hik::RemoteCamera& c) { return static_cast<int64_t>(c.pid()); },

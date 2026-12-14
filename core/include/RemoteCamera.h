@@ -18,10 +18,11 @@
 
 #include "CamIpc.h"
 #include "CameraBase.h"
+#include "DeviceSummary.h"
 #include "UC2_RingBuff.h"
 
 /// @file RemoteCamera.h
-/// @brief A camera that runs in its own process (uc2_cam_worker).
+/// @brief A camera that runs in its own process (uc2_cam_worker, uc2_cam_worker_mvs).
 ///
 /// RemoteCamera offers the same calls as CameraBase, with the same signatures,
 /// but the device, the acquisition thread and the disk writer live in a camera
@@ -43,8 +44,12 @@ class RemoteCamera
 public:
     /// Vendor-specific options as text, e.g. {"frame_rate", "100"}.
     using Options = std::vector<std::pair<std::string, std::string>>;
+    /// Environment variables set for the camera process only, e.g. what its SDK
+    /// reads while it loads. This process's own environment stays as it is.
+    using Environment = std::vector<std::pair<std::string, std::string>>;
 
     /// Start @p workerPath and open a camera in it.
+    /// @param workerPath the program that serves @p vendor (see CamWorker.h).
     /// @param vendor "HikRobot", "Simulated" or "V4L2".
     /// @throws std::invalid_argument, std::out_of_range, std::runtime_error as
     ///         the in-process constructors do (bad arguments, index out of
@@ -52,12 +57,22 @@ public:
     ///         process cannot be started.
     RemoteCamera(const std::string& workerPath, const std::string& vendor,
                  const std::string& connectionType, const std::string& serial, int index,
-                 const Options& options);
+                 const Options& options, const Environment& environment = Environment());
     /// close()s the camera and collects the process.
     ~RemoteCamera();
 
     RemoteCamera(const RemoteCamera&)            = delete;
     RemoteCamera& operator=(const RemoteCamera&) = delete;
+
+    /// Search for the cameras of @p vendor in a camera process that ends again
+    /// afterwards, so the vendor's SDK is never loaded into this process. Only
+    /// for vendors with an SDK (see WorkerVendor).
+    /// @return one entry per camera, in the SDK's order (= index); may be empty.
+    /// @throws std::runtime_error if the process cannot be started, dies, does
+    ///         not answer within 30 s, or the search fails;
+    ///         std::invalid_argument if it does not serve @p vendor.
+    static std::vector<DeviceSummary> listDevices(const std::string& workerPath, const std::string& vendor,
+                                                  const Environment& environment = Environment());
 
     // --- Identity ---------------------------------------------------------
     const std::string& vendor() const         { return m_vendor; }
@@ -153,7 +168,14 @@ private:
         std::string    text;  ///< error text
     };
 
-    void spawn(const std::string& workerPath);
+    /// Start the camera process and wait until it said hello; no camera yet.
+    /// @throws std::runtime_error if it does not start or is of another build.
+    RemoteCamera(const std::string& workerPath, const Environment& environment);
+
+    void spawn(const std::string& workerPath, const Environment& environment);
+    /// End the camera process for good after a failed request, so that nothing
+    /// is left for close(). @return exitDescription().
+    std::string abandon();
     ipc::Message newRequest(ipc::Op op);
     /// Send @p req and wait up to @p timeoutMs for its response.
     /// @return true for a success response; false if the camera is lost, does
@@ -202,6 +224,7 @@ private:
     std::set<uint32_t>                m_waiting;    ///< ids of calls waiting for a response
     std::map<uint32_t, ipc::Message>  m_replies;    ///< responses not yet picked up
     bool                              m_hello   = false;
+    std::string                       m_badHello;        ///< why the first message was not a valid Hello, or ""
     std::string                       m_workerVersion;   ///< from the Hello, "" if it had none
     bool                              m_lost    = false;
     bool                              m_closing = false;

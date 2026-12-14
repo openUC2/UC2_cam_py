@@ -14,15 +14,18 @@ buffer, recording to disk and zero-copy image access.
   with the project in `External/hik/MVS`), **USB webcams** through the kernel's V4L2
   interface (vendor `"V4L2"`, images stored raw, also on a Raspberry Pi) and a
   **simulated camera** for development and tests without hardware.
-- **One process per camera** (default): each camera runs in a process of its own
-  (`uc2_cam_worker`), so several cameras spread over the CPU cores by themselves and a
-  crashing camera SDK cannot take your application down. Images are still read zero-copy,
-  from shared memory.
+- **One process per camera** (default): each camera runs in a process of its own, so several
+  cameras spread over the CPU cores by themselves and a crashing camera SDK cannot take your
+  application down. Images are still read zero-copy, from shared memory.
+- **No camera SDK in your application:** only the processes of HikRobot cameras
+  (`uc2_cam_worker_mvs`) load the MVS SDK, also for the camera search. The application and the
+  processes of the other cameras (`uc2_cam_worker`) never do.
 - **C++ core** (`hikcam_core`): ring buffer
   ([Docs/RingBuff_REF.md](Docs/RingBuff_REF.md)), camera abstraction, camera process and its
-  protocol, logging.
-- **Tools:** a terminal capture tool (`HikStandAlone`), a ring-buffer example,
-  profiling and sanitizer setups ([Docs/Tooling.md](Docs/Tooling.md)).
+  protocol, logging. Free of any camera SDK; the HikRobot part is a library of its own
+  (`hikcam_mvs`).
+- **Tools:** `uv run main` (list the cameras, live view), a ring-buffer example, profiling and
+  sanitizer setups ([Docs/Tooling.md](Docs/Tooling.md)).
 - **Platforms:** Linux on x86_64 (built and tested) and aarch64 (prepared, not yet run on
   hardware: [Docs/ARM_Checkliste.md](Docs/ARM_Checkliste.md) is the checklist for the first run
   on a Raspberry Pi 5).
@@ -32,7 +35,7 @@ buffer, recording to disk and zero-copy image access.
 ```
 UC2_cam_py/
 ├── core/                     # the C++ library
-│   ├── CMakeLists.txt        #   builds hikcam_core (lib) and the Catch2 tests
+│   ├── CMakeLists.txt        #   builds hikcam_core, hikcam_mvs (MVS SDK) and the Catch2 tests
 │   ├── include/              #   headers
 │   │   ├── CameraBase.h      #     vendor-neutral camera + ring-buffer acquisition
 │   │   ├── HikCamera.h       #     HikRobot implementation (MVS SDK)
@@ -45,15 +48,13 @@ UC2_cam_py/
 │   │   ├── CamWorker.h       #     the camera process (serves one camera)
 │   │   ├── CamIpc.h          #     messages between the two (Unix socket, fd passing)
 │   │   ├── MvsCamera.h       #     thin MVS SDK wrapper (enumerate/open/nodes)
-│   │   ├── CaptureApp.h      #     connection test shared by CLI + Python
 │   │   ├── ImageWindow.h     #     minimal X11 preview window
 │   │   ├── UC2Version.h      #     hik::version(), from the file VERSION
 │   │   └── hikLog.h          #     logging with a replaceable sink
 │   ├── src/                  #   library sources
-│   ├── worker/               #   uc2_cam_worker: main() of the camera process
+│   ├── worker/               #   main() of the camera processes: uc2_cam_worker, uc2_cam_worker_mvs
 │   └── tests/                #   C++ unit tests (Catch2)
 ├── Examples/                 # programs built on the core (-DHIK_BUILD_EXAMPLES, default ON)
-│   ├── HikStandalone.cpp     #   HikStandAlone: terminal capture tool (needs a camera)
 │   ├── RingBuffExample.cpp   #   ring-buffer walkthrough with simulated frames
 │   ├── export_recordings.py  #   Python: export recordings as OME-TIFF and read them back
 │   ├── newest_image.py       #   Python: the newest image by polling, waiting or callback
@@ -69,7 +70,8 @@ UC2_cam_py/
 │   ├── v4l2.py               #   V4L2 vendor class (USB webcams)
 │   ├── _preview.py           #   live-view window behind create_camera(debug_window=True)
 │   ├── _callback.py          #   the thread behind Camera.set_image_callback()
-│   ├── _process.py           #   starts the camera process (separate_process=True)
+│   ├── _process.py           #   starts the camera process, searches cameras in one
+│   ├── _sdk_env.py           #   environment of the processes that load a camera SDK
 │   ├── exporter.py           #   list recordings, export them as OME-TIFF
 │   ├── _uc2rb.py             #   reader for the .uc2rb recording files
 │   ├── defaults.py           #   default values (later from config.yaml)
@@ -92,7 +94,7 @@ flowchart TD
         subgraph P["uc2_cam_py — Python package"]
             CAM["create_camera · Camera  ·  camera.py"]
             DATA["ImgData · ImgMetaData  ·  data.py"]
-            VEND["HikRobotCamera · SimulatedCamera"]
+            VEND["HikRobotCamera · V4L2Camera · SimulatedCamera"]
             LOG["log forwarder thread  ·  _logging.py"]
         end
         subgraph EXT["_hik — pybind11 extension  ·  bindings/hik_py.cpp"]
@@ -102,14 +104,14 @@ flowchart TD
         end
         P --> EXT
     end
-    subgraph WP["Camera process uc2_cam_worker — one per camera"]
+    subgraph WP["Camera process — one per camera: uc2_cam_worker_mvs (HikRobot) or uc2_cam_worker"]
         BASE["CameraBase (start/stop, settings, deliverFrame)"]
         RB["RingBuffer in a sealed memfd + FileStreamSink (.uc2rb)"]
-        DEV["HikCamera → MvsCamera  ·  SimCamera"]
+        DEV["HikCamera → MvsCamera  ·  V4l2Camera  ·  SimCamera"]
     end
     RC <-- "Unix socket: settings, logs, ring fd" --> BASE
     IH -. "shared memory, read in place" .- RB
-    DEV --> SDK["MVS SDK — libMvCameraControl  ·  uc2_cam_py/_mvs"]
+    DEV -- "uc2_cam_worker_mvs only" --> SDK["MVS SDK — libMvCameraControl  ·  uc2_cam_py/_mvs"]
     SDK --> HW([HikRobot camera])
 ```
 
@@ -122,7 +124,14 @@ is a memfd that the camera process hands to the application, which maps it, so
 reading stays zero-copy. Settings are calls over a socket. If a camera process
 dies, the camera is reported lost, images already read stay valid, and the other
 cameras and the application carry on. With `separate_process=False` the same
-C++ code runs in the application process instead.
+C++ code runs in the application process instead; HikRobot cameras do not offer
+that, because it would load their SDK there.
+
+There is one camera program per SDK: `uc2_cam_worker` has none and serves the
+simulated camera and webcams, `uc2_cam_worker_mvs` links the MVS SDK and serves
+HikRobot. Two SDKs therefore never meet in one process, and an SDK that is missing
+or crashes affects its own vendor only. `list_cameras()` starts
+`uc2_cam_worker_mvs` for a moment to search for HikRobot cameras.
 
 ```mermaid
 sequenceDiagram
@@ -246,7 +255,7 @@ from uc2_cam_py import ImgData, ImgMetaData
 
 logging.basicConfig(level=logging.INFO)          # the C++ core logs through Python logging
 
-print(uc2_cam_py.list_devices())                 # connected HikRobot cameras (serials, transport)
+print(uc2_cam_py.list_cameras())                 # every camera that can be opened (vendor, serial, ...)
 
 with uc2_cam_py.create_camera(
     vendor="HikRobot",          # or "Simulated" (no hardware needed)
@@ -343,8 +352,9 @@ with uc2_cam_py.create_camera(vendor="Simulated", start_on_init=True, store_imag
 ```
 
 `uc2_cam_py.list_cameras()` lists every camera that can be opened, over all vendors
-(`CameraInfo`: vendor, model, serial, connection type, and for a webcam its stable `device`
-path); open one with `create_camera(vendor=info.vendor, serial=info.serial)`.
+(`CameraInfo`: vendor, model, serial, connection type; for a webcam its stable `device` path,
+for a HikRobot camera its `user_name` and, with GigE, its `ip`); open one with
+`create_camera(vendor=info.vendor, serial=info.serial)`.
 
 **USB webcams (vendor `"V4L2"`).** Any webcam the kernel drives with `uvcvideo` works, on a PC
 and on a Raspberry Pi, without extra libraries. Its images are stored raw, as the camera
@@ -377,9 +387,8 @@ Index  Name     Vendor     Connection  Serial
 Camera index (0-0, Enter = quit):
 ```
 
-Quick connection test of a HikRobot camera (grab, snapshot; no window):
-`uc2_cam_py.run_connection_test(index=0, frames=100, snapshot="capture.png")`.
-The MVS runtime libraries are located automatically; no `LD_LIBRARY_PATH` needed.
+That is also the quick test whether a camera works. The MVS runtime libraries are located
+automatically; no `LD_LIBRARY_PATH` needed.
 
 ### Exporting recordings as OME-TIFF
 
@@ -403,49 +412,6 @@ A complete example, which also runs without a camera:
 uv run python Examples/export_recordings.py --demo   # record with the simulated camera, export, read back
 uv run python Examples/export_recordings.py [FOLDER] # export every recording in FOLDER
 ```
-
-## Build & run — C++ standalone (Examples)
-
-The terminal tool lives in `Examples/` and is built by the top-level project.
-The `profile` preset (optimised, no Python module, so no pybind11 needed) is the
-simplest way to get it:
-
-```bash
-cmake --preset profile
-cmake --build --preset profile --target HikStandAlone
-./build/profile/Examples/HikStandAlone   # interactive: list cameras, pick one, live preview
-```
-
-(The `debug` preset produces the same binary as `build/debug/Examples/HikStandAlone`.)
-
-At configure time CMake reports which mode it built:
-
-- `X11 found -> building with live preview window.`
-- `... building HEADLESS (no preview window).` (install `libX11-devel` and
-  rebuild to switch on the window)
-
-Options:
-
-```
-HikStandAlone [options]
-
-  -i, --index N       Open device N (skip the interactive prompt)
-  -n, --frames N      Stop after N frames (default: 0 = run until Enter / window close)
-  -s, --snapshot PATH Save the first grabbed frame to PATH (.bmp/.jpg/.png/.tif)
-      --no-display    Do not open a preview window (headless)
-  -h, --help          Show this help
-```
-
-```bash
-# Open camera 0, grab 100 frames, save the first as PNG
-./build/profile/Examples/HikStandAlone --index 0 --frames 100 --snapshot capture.png
-
-# Headless single grab (writes snapshot.png by default when no window)
-./build/profile/Examples/HikStandAlone --index 0 --frames 1 --no-display
-```
-
-When no preview window is available and you did not pass `--snapshot`, the
-first frame is written to `snapshot.png` so you can still inspect the image.
 
 ## Tests
 
@@ -489,7 +455,9 @@ Without presets, the core alone: `cmake -S core -B build/core -DHIK_BUILD_TESTS=
 
 The C++ unit tier (ring buffer, camera helpers, logging, the simulated camera
 end to end, error-code mapping, headless `ImageWindow`, SDK init) needs no
-camera. The `[hardware]` tests (built by the presets) open a HikRobot camera
+camera. Everything that links the MVS SDK is in a program of its own,
+`hikcam_mvs_tests`, so `hikcam_core_tests` also shows that the core needs no SDK.
+The `[hardware]` tests (built by the presets) open a HikRobot camera
 through `MvsCamera` and `HikCamera`, and a USB webcam through `V4l2Camera`
 (`UC2_V4L2_DEVICE`, else the first one found); they SKIP themselves when none is
 connected. `uv run py_tests -m v4l2` runs the Python tests on the webcam.
@@ -511,7 +479,7 @@ derives from it:
 | package metadata (`pip show`, wheel name) | `pyproject.toml` reads `VERSION` (`[tool.scikit-build.metadata.version]`) |
 | C++ `hik::version()`, `_hik.__version__` | `core/cmake/UC2Version.cmake` reads `VERSION`; only `core/src/Version.cpp` sees it |
 | `uc2_cam_py.__version__` | taken from `_hik`, so it is the version of the C++ code actually loaded |
-| `uc2_cam_worker --version` | the camera process; `create_camera` refuses one of another version |
+| `uc2_cam_worker --version`, `uc2_cam_worker_mvs --version` | the camera process; `create_camera` refuses one of another version or protocol |
 | every recording | `softwareVersion` in the `.uc2rb` header and the `.json` sidecar, `ImgMetaData.software_version` |
 
 A build picks up a changed `VERSION` by itself (CMake re-configures, uv rebuilds).
@@ -535,14 +503,16 @@ A build picks up a changed `VERSION` by itself (CMake re-configures, uv rebuilds
 
 The C++ one launches `.venv/bin/python -m uc2_cam_py` under gdb, so breakpoints in
 `core/src/*.cpp` and `bindings/hik_py.cpp` are hit through the whole call chain
-(pybind11 → `CameraBase`/`HikCamera` → `MvsCamera`). A breakpoint stays "unverified" until
+(pybind11 → `RemoteCamera`, or `CameraBase` with `separate_process=False`). A breakpoint stays "unverified" until
 `import uc2_cam_py` loads the extension, then gdb resolves it — that is expected.
 
 **Cameras run in their own process by default.** Under gdb the configuration reaches the
 application side (bindings, `RemoteCamera`); `CameraBase`, `HikCamera`, the ring buffer's
-producer and the disk writer run in `uc2_cam_worker`. To debug those, either open the camera
-with `separate_process=False` (or set `uc2_cam_py.defaults.SEPARATE_PROCESS = False` first),
-or attach a second debugger to the camera process: `gdb -p <camera.process_id>`.
+producer and the disk writer run in `uc2_cam_worker` or `uc2_cam_worker_mvs`. To debug those,
+attach a second debugger to the camera process: `gdb -p <camera.process_id>`. For the simulated
+camera and webcams there is a second way: open them with `separate_process=False` (or set
+`uc2_cam_py.defaults.SEPARATE_PROCESS = False` first). A HikRobot camera refuses that with a
+`ValueError`.
 
 **The catch: `cmake --build --preset debug` alone is not enough.** Python does not import
 the `_hik*.so` from the build tree. The editable install puts a meta path finder
@@ -572,7 +542,8 @@ To go back to an optimised module, reinstall without the variable:
 `uv pip install -e . --no-build-isolation`.
 
 For problems that do not involve Python at all, debugging
-`build/debug/Examples/HikStandAlone` directly is simpler — the launch
+a C++ program directly is simpler, e.g. `build/debug/Examples/RingBuffExample` (ring buffer
+with simulated frames) or `build/debug/core/tests/hikcam_mvs_tests` (camera code) — the launch
 configuration "Debug C++ (CMake launch target)" debugs whichever target is
 selected in the CMake Tools status bar, in the active preset.
 
@@ -601,8 +572,12 @@ selected in the CMake Tools status bar, in the active preset.
   is handy to confirm the camera is reachable independently of this tool.
 - **The MVS installer's environment** (`LD_LIBRARY_PATH=/opt/MVS/lib/...`, `MVCAM_*`,
   `ALLUSERSPROFILE` in `~/.bashrc`/`~/.profile`) is no longer needed and does not interfere:
-  the programs carry a DT_RPATH to their SDK, and the Python package sets the SDK variables
-  for its own process. Remove those lines if no other software uses `/opt/MVS`.
+  `uc2_cam_worker_mvs` carries a DT_RPATH to the SDK in the package and gets the SDK variables
+  when it is started. The environment of your application stays as it is. Remove those lines if
+  no other software uses `/opt/MVS`.
+- **Which MVS SDK is loaded?** `uc2_cam_worker_mvs --sdk-path` prints its directory, also
+  without a camera; the program is next to the `_hik` module in the installed package
+  (`.venv/lib/python3.13/site-packages/uc2_cam_py/`).
 - The camera runs with `TriggerMode = Off` (free-run); the `trigger` setting is a
   placeholder for now.
 - **`uv run …` fails with "No such file or directory" after moving or renaming the

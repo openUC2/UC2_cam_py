@@ -12,8 +12,8 @@ import numpy as np
 #: Version of the compiled C++ core (the file VERSION), e.g. "1.0.0".
 __version__: str
 
-#: True if the module was built with the HikRobot MVS SDK. Without it there is no
-#: `HikCamera`, `list_devices()` is empty and only the simulated camera works.
+#: True if the package was built with the HikRobot MVS SDK, i.e. the camera process
+#: `uc2_cam_worker_mvs` exists. This module itself never loads an SDK.
 HAVE_MVS: bool
 
 #: Why the build has no MVS SDK, e.g. "/opt/MVS/include/MvCameraControl.h is missing"
@@ -27,7 +27,7 @@ HAVE_V4L2: bool
 # --- Devices -----------------------------------------------------------------
 
 class DeviceInfo:
-    """Description of one enumerated HikRobot camera (read-only)."""
+    """Description of one camera found by `list_remote_devices()` (read-only)."""
 
     @property
     def transport(self) -> str:
@@ -45,8 +45,8 @@ class DeviceInfo:
     def ip(self) -> str:
         """str: Current IP (GigE only, else empty)."""
 
-def list_devices(connection_type: str = "") -> list[DeviceInfo]:
-    """Enumerate the connected HikRobot cameras ('USB3', 'GigE' or '' for both)."""
+def list_remote_devices(worker_path: str, vendor: str, environment: dict[str, str] = ...) -> list[DeviceInfo]:
+    """Search for the cameras of a vendor with an SDK, in a camera process that ends again afterwards."""
 
 class V4l2DeviceInfo:
     """Description of one V4L2 camera that can be opened (read-only)."""
@@ -81,18 +81,6 @@ class V4l2DeviceInfo:
 
 def list_v4l2_devices() -> list[V4l2DeviceInfo]:
     """Enumerate the V4L2 cameras on USB with a format that can be stored raw (empty without V4L2)."""
-
-def initialize() -> bool:
-    """Initialise the MVS SDK (done automatically on import)."""
-
-def finalize() -> None:
-    """Release the explicit SDK reference taken by initialize()."""
-
-def sdk_path() -> str:
-    """Root of the MVS SDK this process loaded (diagnostics)."""
-
-def run_connection_test(index: int = -1, frames: int = 0, snapshot: str = "", display: bool = True) -> int:
-    """Quick connection test of a HikRobot camera; 0 ok, 2 no camera, 1 error."""
 
 # --- Logging -----------------------------------------------------------------
 
@@ -259,11 +247,6 @@ class _CameraApi:
 class CameraBase(_CameraApi):
     """Vendor-neutral camera core. Units: ms, fps, dB, unbinned sensor pixels."""
 
-class HikCamera(CameraBase):
-    """HikRobot (MVS) camera. Missing in a build without the MVS SDK (``HAVE_MVS`` False)."""
-
-    def __init__(self, connection_type: str = "", serial: str = "", index: int = -1) -> None: ...
-
 class SimCamera(CameraBase):
     """Simulated camera producing a walking Gaussian spot."""
 
@@ -301,7 +284,7 @@ class V4l2Camera(CameraBase):
         """Frames the device dropped since the last start (gaps in its sequence counter)."""
 
 class RemoteCamera(_CameraApi):
-    """Camera in its own process (uc2_cam_worker); frames are read from shared memory.
+    """Camera in its own process (uc2_cam_worker, uc2_cam_worker_mvs); frames are read from shared memory.
 
     Not a CameraBase at runtime, but it offers the same calls.
     """
@@ -314,6 +297,7 @@ class RemoteCamera(_CameraApi):
         serial: str = "",
         index: int = -1,
         options: dict[str, str] = ...,
+        environment: dict[str, str] = ...,
     ) -> None: ...
     @property
     def pid(self) -> int:

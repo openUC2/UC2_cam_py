@@ -68,6 +68,7 @@ const char* opName(Op op)
     case Op::SimGainAuto:           return "auto query";
     case Op::DisableCooling:        return "cooling setting";
     case Op::TemperatureReached:    return "temperature query";
+    case Op::ListDevices:           return "camera search";
     default:                        return "request";
     }
 }
@@ -101,38 +102,48 @@ LogLevel sanitizedLevel(uint32_t level)
 // Construction and teardown
 // ---------------------------------------------------------------------------
 
-RemoteCamera::RemoteCamera(const std::string& workerPath, const std::string& vendor,
-                           const std::string& connectionType, const std::string& serial, int index,
-                           const Options& options)
+RemoteCamera::RemoteCamera(const std::string& workerPath, const Environment& environment)
     : m_source(g_nextSource.fetch_add(1))
 {
     ScopedLogSource tag(m_source);
-    spawn(workerPath);
+    spawn(workerPath, environment);
     m_receiver = std::thread(&RemoteCamera::receiveLoop, this);
 
+    // The camera process is a separate binary: a stale copy from another build
+    // must not drive the camera with this library's assumptions. It gives itself
+    // away by its protocol, or by its version if the protocol did not change.
+    const std::string reinstall = " - reinstall uc2_cam_py";
+    std::unique_lock<std::mutex> lk(m_mtx);
+    m_cv.wait_for(lk, std::chrono::milliseconds(kSlowMs),
+                  [this] { return m_hello || m_lost || !m_badHello.empty(); });
+    std::string error;
+    if (!m_hello && !m_badHello.empty())
     {
-        std::unique_lock<std::mutex> lk(m_mtx);
-        m_cv.wait_for(lk, std::chrono::milliseconds(kSlowMs), [this] { return m_hello || m_lost; });
-        if (!m_hello)
-        {
-            lk.unlock();
-            shutdownProcess();
-            throw std::runtime_error("the camera process did not start" + exitDescription());
-        }
-        // The camera process is a separate binary: a stale copy from another
-        // build must not drive the camera with this library's assumptions.
-        if (m_workerVersion != version())
-        {
-            const std::string got = m_workerVersion.empty() ? "an unknown version" : "version " + m_workerVersion;
-            m_closing = true;   // the end of the process is expected from here on
-            lk.unlock();
-            shutdownProcess();
-            throw std::runtime_error("the camera process '" + workerPath + "' is " + got
-                                     + ", this library is version " + version()
-                                     + " - reinstall uc2_cam_py");
-        }
+        error = "the camera process '" + workerPath + "' does not fit this library (" + m_badHello + ")" + reinstall;
     }
+    else if (m_hello && m_workerVersion != version())
+    {
+        error = "the camera process '" + workerPath + "' is "
+              + (m_workerVersion.empty() ? "an unknown version" : "version " + m_workerVersion)
+              + ", this library is version " + version() + reinstall;
+    }
+    else if (m_hello)
+    {
+        return;
+    }
+    lk.unlock();
+    const std::string how = abandon();
+    throw std::runtime_error(error.empty() ? "the camera process did not start" + how : error);
+}
 
+RemoteCamera::RemoteCamera(const std::string& workerPath, const std::string& vendor,
+                           const std::string& connectionType, const std::string& serial, int index,
+                           const Options& options, const Environment& environment)
+    : RemoteCamera(workerPath, environment)
+{
+    // From here on the object counts as constructed: an exception runs the
+    // destructor, too.
+    ScopedLogSource tag(m_source);
     Message req = newRequest(Op::Open);
     req.putStr(vendor).putStr(connectionType).putStr(serial).putI64(index)
        .putU32(static_cast<uint32_t>(logLevel())).putU32(static_cast<uint32_t>(options.size()));
@@ -157,17 +168,58 @@ RemoteCamera::RemoteCamera(const std::string& workerPath, const std::string& ven
         return;
     }
 
-    {
-        std::lock_guard<std::mutex> lk(m_mtx);
-        m_closing = true;   // the end of the process is expected from here on
-    }
-    shutdownProcess();
+    const std::string how = abandon();
     if (r.error != ipc::ErrorKind::None)
     {
         rethrow(r.error, r.text);
     }
     throw std::runtime_error(ok ? "the camera process sent a malformed answer to open"
-                                : "the camera process ended while opening the camera" + exitDescription());
+                                : "the camera process ended while opening the camera" + how);
+}
+
+std::vector<DeviceSummary> RemoteCamera::listDevices(const std::string& workerPath, const std::string& vendor,
+                                                     const Environment& environment)
+{
+    RemoteCamera process(workerPath, environment);
+    Message req = process.newRequest(Op::ListDevices);
+    req.putStr(vendor).putU32(static_cast<uint32_t>(logLevel()));
+    Reply r;
+    const bool ok = process.call(req, r, kSlowMs);
+
+    std::vector<DeviceSummary> found;
+    uint32_t n = 0;
+    bool complete = ok && r.msg.getU32(n);
+    for (uint32_t i = 0; complete && i < n; ++i)
+    {
+        DeviceSummary d;
+        complete = r.msg.getStr(d.transport) && r.msg.getStr(d.modelName) && r.msg.getStr(d.serial)
+                && r.msg.getStr(d.userName) && r.msg.getStr(d.ip);
+        found.push_back(std::move(d));
+    }
+    if (complete)
+    {
+        process.close();
+        return found;
+    }
+
+    const std::string how = process.abandon();
+    if (r.error != ipc::ErrorKind::None)
+    {
+        rethrow(r.error, r.text);
+    }
+    throw std::runtime_error(ok ? "the camera process sent a malformed answer to the camera search"
+                                : "the camera process ended while searching for cameras" + how);
+}
+
+std::string RemoteCamera::abandon()
+{
+    {
+        std::lock_guard<std::mutex> lk(m_mtx);
+        m_closing = true;   // the end of the process is expected from here on
+    }
+    shutdownProcess();
+    m_closed = true;        // nobody else knows the object yet: no lock needed
+    return exitDescription();
 }
 
 RemoteCamera::~RemoteCamera()
@@ -175,7 +227,7 @@ RemoteCamera::~RemoteCamera()
     close();
 }
 
-void RemoteCamera::spawn(const std::string& workerPath)
+void RemoteCamera::spawn(const std::string& workerPath, const Environment& environment)
 {
     if (::access(workerPath.c_str(), X_OK) != 0)
     {
@@ -218,9 +270,31 @@ void RemoteCamera::spawn(const std::string& workerPath)
     char fdArg[] = "--fd";
     char fdNum[] = "3";
     char* argv[] = { &arg0[0], fdArg, fdNum, nullptr };
+    // This process's environment, with the variables of @p environment replaced
+    // or added. Not setenv(): other programs of the same SDK that the application
+    // starts must not see them.
+    std::vector<std::string> own;
+    own.reserve(environment.size());
+    std::vector<char*> envp;
+    for (const auto& kv : environment)
+    {
+        own.push_back(kv.first + "=" + kv.second);
+        envp.push_back(&own.back()[0]);
+    }
+    for (char** e = environ; e != nullptr && *e != nullptr; ++e)
+    {
+        const bool replaced = std::any_of(environment.begin(), environment.end(), [e](const auto& kv) {
+            return std::strncmp(*e, kv.first.c_str(), kv.first.size()) == 0 && (*e)[kv.first.size()] == '=';
+        });
+        if (!replaced)
+        {
+            envp.push_back(*e);
+        }
+    }
+    envp.push_back(nullptr);
     // posix_spawn, not fork(): the application has threads, and only the
     // calling one would survive a fork, possibly holding a lock for ever.
-    const int rc = ::posix_spawn(&m_pid, workerPath.c_str(), &actions, &attr, argv, environ);
+    const int rc = ::posix_spawn(&m_pid, workerPath.c_str(), &actions, &attr, argv, envp.data());
     ::posix_spawn_file_actions_destroy(&actions);
     ::posix_spawnattr_destroy(&attr);
     ::close(childEnd);
@@ -349,7 +423,10 @@ std::string RemoteCamera::exitDescription()
     }
     if (WIFEXITED(m_status))
     {
-        return " (exit code " + std::to_string(WEXITSTATUS(m_status)) + ")";
+        const int code = WEXITSTATUS(m_status);
+        // The dynamic linker ends with 127 and names the library on stderr.
+        return " (exit code " + std::to_string(code)
+             + (code == 127 ? ", a shared library it needs cannot be loaded" : "") + ")";
     }
     if (WIFSIGNALED(m_status))
     {
@@ -377,9 +454,9 @@ void RemoteCamera::markLost(const std::string& reason)
         }
         m_lost = true;
         ring   = m_ring;
-        if (!m_serial.empty())
+        if (!m_vendor.empty())
         {
-            who = " (" + m_vendor + " " + m_serial + ")";
+            who = " (" + m_vendor + (m_serial.empty() ? "" : " " + m_serial) + ")";
         }
     }
     m_running.store(false);
@@ -388,8 +465,9 @@ void RemoteCamera::markLost(const std::string& reason)
         ring->abortWaits();   // its producer is gone: the recording flag stays on for ever
     }
     m_cv.notify_all();
+    // Without a name no camera was open yet; whoever waits for it gets an exception.
     ERR("Camera process " + std::to_string(m_pid) + who + ": " + reason + exitDescription()
-        + " - the camera is no longer available; images already read stay valid");
+        + (who.empty() ? "" : " - the camera is no longer available; images already read stay valid"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1008,7 +1086,20 @@ void RemoteCamera::receiveLoop()
         }
         if (st == ipc::RecvStatus::Malformed)
         {
-            WARN("RemoteCamera: malformed message from the camera process ignored: " + why);
+            bool first = false;
+            {
+                std::lock_guard<std::mutex> lk(m_mtx);
+                first = !m_hello && m_badHello.empty();
+                if (first)
+                {
+                    m_badHello = why;   // a process of another build; the constructor gives up at once
+                }
+            }
+            m_cv.notify_all();
+            if (!first)
+            {
+                WARN("RemoteCamera: malformed message from the camera process ignored: " + why);
+            }
             continue;
         }
 

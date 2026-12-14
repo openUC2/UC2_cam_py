@@ -1,18 +1,23 @@
-"""Prepare the process environment for the MVS SDK - before the extension loads it.
+"""The environment of the camera processes that load a camera SDK.
 
-Imported first by the package. The SDK reads ``ALLUSERSPROFILE`` (the parent of
-its GenICam XML cache) once, while libMvCameraControl loads, so it has to be set
-before ``_hik`` is imported; without it the SDK uses ``/GenICam/xml/cache``. An
-MVS installer exports these variables system-wide pointing into /opt/MVS, so
-they are replaced: uc2_cam_py uses the SDK copy in its own package (``_mvs/``)
-and keeps the cache in the user's cache directory. Only this process is affected.
+Only those processes get these variables (see :mod:`._process`); the
+application's own environment stays as it is, so another program of the same
+SDK that it starts is not affected.
+
+The MVS SDK reads ``ALLUSERSPROFILE`` (the parent of its GenICam XML cache) once,
+while libMvCameraControl loads, so it has to be set before the process starts;
+without it the SDK uses ``/GenICam/xml/cache``. An MVS installer exports these
+variables system-wide pointing into /opt/MVS, so they are replaced: uc2_cam_py
+uses the SDK copy in its own package (``_mvs/``) and keeps the cache in the
+user's cache directory.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import os
 from pathlib import Path
+
+from . import _hik
 
 
 def cache_dir() -> Path:
@@ -21,27 +26,23 @@ def cache_dir() -> Path:
     return Path(base) / "uc2_cam_py"
 
 
-def bundled_sdk() -> Path | None:
-    """The SDK copy installed next to the extension module, if there is one."""
-    spec = importlib.util.find_spec("uc2_cam_py._hik")   # locates the module without loading it
-    if spec is None or spec.origin is None:
-        return None
-    root = Path(spec.origin).parent / "_mvs"
+def bundled_mvs() -> Path | None:
+    """The MVS SDK copy installed next to the extension module, if there is one."""
+    root = Path(_hik.__file__).parent / "_mvs"
     return root if root.is_dir() else None
 
 
-def prepare() -> None:
+def mvs_environment() -> dict[str, str]:
+    """Variables for a process that loads the MVS SDK; creates the cache directory."""
     cache = cache_dir()
     try:
         cache.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass   # the SDK then just runs without its XML cache
-    os.environ["ALLUSERSPROFILE"] = str(cache)
-    root = bundled_sdk()
+    env = {"ALLUSERSPROFILE": str(cache)}
+    root = bundled_mvs()
     if root is not None:
-        os.environ["MVCAM_SDK_PATH"] = str(root)
-        os.environ["MVCAM_COMMON_RUNENV"] = str(root / "lib")
-        os.environ["MVCAM_GENICAM_CLPROTOCOL"] = str(root / "lib" / "CLProtocol")
-
-
-prepare()
+        env["MVCAM_SDK_PATH"] = str(root)
+        env["MVCAM_COMMON_RUNENV"] = str(root / "lib")
+        env["MVCAM_GENICAM_CLPROTOCOL"] = str(root / "lib" / "CLProtocol")
+    return env

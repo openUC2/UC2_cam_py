@@ -13,9 +13,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -318,22 +320,42 @@ TEST_CASE("opening errors arrive as the exception types of the in-process path",
                     std::invalid_argument);
     CHECK_THROWS_AS(RemoteCamera(kWorker, "Simulated", "", "", -1, { { "sensor_width", "-3" } }),
                     std::invalid_argument);
-#if HIK_HAVE_MVS
-    CHECK_THROWS_AS(RemoteCamera(kWorker, "HikRobot", "CameraLink", "", -1, {}), std::invalid_argument);
-#else
-    // Built without the MVS SDK: HikRobot is refused as such, whatever the arguments.
-    try
-    {
-        RemoteCamera cam(kWorker, "HikRobot", "", "", -1, {});
-        FAIL("a HikRobot camera was opened in a build without the MVS SDK");
-    }
-    catch (const std::runtime_error& e)
-    {
-        CHECK(std::string(e.what()).find("built without the MVS SDK") != std::string::npos);
-    }
-#endif
+    // Cameras with an SDK have a program of their own (test_worker_mvs.cpp).
+    CHECK_THROWS_AS(RemoteCamera(kWorker, "HikRobot", "", "", -1, {}), std::invalid_argument);
     CHECK_THROWS_AS(RemoteCamera("/nonexistent/uc2_cam_worker", "Simulated", "", "", -1, {}),
                     std::runtime_error);
+}
+
+TEST_CASE("a process for cameras without an SDK refuses a search", "[worker]")
+{
+    CHECK_THROWS_AS(RemoteCamera::listDevices(kWorker, "HikRobot"), std::invalid_argument);
+    CHECK_THROWS_AS(RemoteCamera::listDevices(kWorker, "Simulated"), std::invalid_argument);
+    CHECK_THROWS_AS(RemoteCamera::listDevices("/nonexistent/uc2_cam_worker", "HikRobot"), std::runtime_error);
+}
+
+TEST_CASE("the camera process gets the extra environment, this process does not", "[worker]")
+{
+    ::setenv("UC2_TEST_REPLACED", "application", 1);
+    ::setenv("UC2_TEST_REPLACED_NOT", "application", 1);   // only the whole name counts
+    {
+        RemoteCamera cam(kWorker, "Simulated", "", "", -1, smallSim(),
+                         { { "UC2_TEST_REPLACED", "camera" }, { "UC2_TEST_ADDED", "camera" } });
+        std::ifstream f("/proc/" + std::to_string(cam.pid()) + "/environ", std::ios::binary);
+        std::vector<std::string> vars;
+        for (std::string v; std::getline(f, v, '\0');)
+        {
+            vars.push_back(v);
+        }
+        const auto count = [&vars](const std::string& v) { return std::count(vars.begin(), vars.end(), v); };
+        CHECK(count("UC2_TEST_REPLACED=camera") == 1);
+        CHECK(count("UC2_TEST_REPLACED=application") == 0);
+        CHECK(count("UC2_TEST_REPLACED_NOT=application") == 1);
+        CHECK(count("UC2_TEST_ADDED=camera") == 1);
+    }
+    CHECK(std::string(std::getenv("UC2_TEST_REPLACED")) == "application");
+    CHECK(std::getenv("UC2_TEST_ADDED") == nullptr);
+    ::unsetenv("UC2_TEST_REPLACED");
+    ::unsetenv("UC2_TEST_REPLACED_NOT");
 }
 
 TEST_CASE("the camera process says hello with its software version", "[worker]")
@@ -371,6 +393,26 @@ TEST_CASE("a camera process of another version is refused", "[worker]")
             CHECK(what.find(hik::version()) != std::string::npos);
             CHECK(what.find("reinstall") != std::string::npos);
         }
+    }
+    SECTION("the same version, but another protocol")
+    {
+        // An unreleased build in between: only the protocol tells them apart.
+        ::setenv("UC2_FAKE_WORKER_VERSION", hik::version(), 1);
+        ::setenv("UC2_FAKE_WORKER_PROTOCOL", "5", 1);
+        const Stopwatch t;
+        try
+        {
+            RemoteCamera cam(UC2_CAM_FAKE_WORKER_PATH, "Simulated", "", "", -1, {});
+            FAIL("a camera process of protocol 5 was accepted");
+        }
+        catch (const std::runtime_error& e)
+        {
+            const std::string what = e.what();
+            CHECK(what.find("protocol version 5") != std::string::npos);
+            CHECK(what.find("reinstall") != std::string::npos);
+        }
+        CHECK(t.ms() < 5000);   // at once, not after the time limit for a start
+        ::unsetenv("UC2_FAKE_WORKER_PROTOCOL");
     }
     SECTION("no version at all")
     {

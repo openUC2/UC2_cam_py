@@ -69,8 +69,13 @@ class RecordingLogger:
             self.records.clear()
 
 
+def hik_cameras() -> list[uc2_cam_py.CameraInfo]:
+    """The connected HikRobot cameras, in the order of ``create_camera(index=...)``."""
+    return [c for c in uc2_cam_py.list_cameras() if c.vendor == "HikRobot"]
+
+
 def hik_camera_connected() -> bool:
-    return bool(uc2_cam_py.list_devices())
+    return bool(hik_cameras())
 
 
 def channels_of(camera: uc2_cam_py.Camera) -> int:

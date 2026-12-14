@@ -14,7 +14,6 @@ from .camera import Camera, CameraInfo, register_vendor
 MODELS: dict[str, dict[str, Any]] = {}
 
 
-
 def no_mvs_message() -> str:
     """Why there are no HikRobot cameras in a build without the MVS SDK, and how to add them.
 
@@ -23,8 +22,8 @@ def no_mvs_message() -> str:
     """
     reason = _hik.MVS_MISSING_REASON or "reason unknown"
     return (
-        f"HikRobot cameras are not available: uc2_cam_py was built without the MVS SDK ({reason}), "
-        "so only the 'Simulated' camera can be used. To add HikRobot support, put the MVS packages "
+        f"HikRobot cameras are not available: uc2_cam_py was built without the MVS SDK ({reason}); "
+        "the other vendors are not affected. To add HikRobot support, put the MVS packages "
         "into External/hik and run `uv run fetch_mvs`, or point the CMake variable MVS_ROOT at a "
         "complete SDK, then reinstall uc2_cam_py (see External/hik/README.md)."
     )
@@ -33,6 +32,9 @@ def no_mvs_message() -> str:
 @register_vendor
 class HikRobotCamera(Camera):
     """Camera of the vendor HikRobot, driven through the MVS SDK.
+
+    Always in a camera process of its own, the only place the SDK is loaded:
+    ``separate_process=False`` raises ``ValueError``.
 
     Firmware units are converted to the interface units (ExposureTime is in
     microseconds on the camera, milliseconds here).
@@ -60,17 +62,22 @@ class HikRobotCamera(Camera):
             raise RuntimeError(reason)
         if options:
             raise TypeError(f"unexpected options for {cls.VENDOR}: {', '.join(sorted(options))}")
-        if separate_process:
-            return _process.open_camera(cls.VENDOR, connection_type, serial, index, {})
-        return _hik.HikCamera(connection_type or "", serial or "", -1 if index is None else index)
+        if not separate_process:
+            raise ValueError(
+                "HikRobot cameras only run in a process of their own, so that the MVS SDK never gets into this "
+                "one: leave out separate_process=False (or defaults.SEPARATE_PROCESS = False). To debug the "
+                "camera code, attach to the camera process: gdb -p <camera.process_id>"
+            )
+        return _process.open_camera(cls.VENDOR, connection_type, serial, index, {})
 
     @classmethod
     def _discover(cls) -> list[CameraInfo]:
         if cls._unavailable() is not None:
             return []
         return [
-            CameraInfo(vendor=cls.VENDOR, model=d.model_name, serial=d.serial, connection_type=d.transport)
-            for d in _hik.list_devices()
+            CameraInfo(vendor=cls.VENDOR, model=d.model_name, serial=d.serial, connection_type=d.transport,
+                       user_name=d.user_name, ip=d.ip)
+            for d in _process.list_devices(cls.VENDOR)
         ]
 
     @classmethod

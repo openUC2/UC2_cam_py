@@ -10,7 +10,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # option for building the Python extension module, default ON. The parent project can override this with -DHIK_BUILD_PYTHON=OFF to skip building the extension module
 option(HIK_BUILD_PYTHON "Build the Python extension module" ON)
 
-# Example programs (Examples/: HikStandAlone CLI, RingBuffExample). ON for the
+# Example programs (Examples/: RingBuffExample). ON for the
 # IDE; pyproject.toml switches it OFF so the wheel only carries the module.
 option(HIK_BUILD_EXAMPLES "Build the example programs" ON)
 
@@ -73,33 +73,34 @@ if (HIK_BUILD_PYTHON)
 
     pybind11_add_module(_hik bindings/hik_py.cpp)
     target_link_libraries(_hik PRIVATE hikcam_core)
-    # Why the build has no MVS SDK ("" if it has one): the package logs it on import.
-    target_compile_definitions(_hik PRIVATE "HIK_MVS_MISSING_REASON=\"${HIK_MVS_MISSING_REASON}\"")
-
-    # rpath: the SDK of the build tree for the module in build/, the copy in the
-    # package for the installed one, so neither needs LD_LIBRARY_PATH.
+    # The module links no camera SDK: those are only loaded in the camera
+    # processes. It just knows whether uc2_cam_worker_mvs was built, and if not,
+    # why ("" if it was): the package logs it on import.
     if(HIK_HAVE_MVS)
-        set_target_properties(_hik PROPERTIES
-            BUILD_RPATH   "${HIKCAMTEST_MVS_LIB_DIR}"
-            INSTALL_RPATH "$ORIGIN/_mvs/lib/${HIKCAMTEST_MVS_ARCH_DIR}")
+        target_compile_definitions(_hik PRIVATE HIK_HAVE_MVS=1)
+    else()
+        target_compile_definitions(_hik PRIVATE HIK_HAVE_MVS=0)
     endif()
+    target_compile_definitions(_hik PRIVATE "HIK_MVS_MISSING_REASON=\"${HIK_MVS_MISSING_REASON}\"")
 
     # Install the extension next to the pure-Python package (see wheel.packages,
     # which maps python/uc2_cam_py -> the wheel's uc2_cam_py/ directory).
     install(TARGETS _hik DESTINATION uc2_cam_py)
 
-    # The camera process goes next to it: the package finds it there and starts
+    # The camera processes go next to it: the package finds them there and starts
     # one per camera (create_camera(..., separate_process=True)).
-    if(HIK_HAVE_MVS)
-        set_target_properties(uc2_cam_worker PROPERTIES
-            INSTALL_RPATH "$ORIGIN/_mvs/lib/${HIKCAMTEST_MVS_ARCH_DIR}")
-    endif()
     install(TARGETS uc2_cam_worker DESTINATION uc2_cam_py)
+    if(HIK_HAVE_MVS)
+        # rpath: the SDK copy in the package (below), so LD_LIBRARY_PATH is not needed.
+        set_target_properties(uc2_cam_worker_mvs PROPERTIES
+            INSTALL_RPATH "$ORIGIN/_mvs/lib/${HIKCAMTEST_MVS_ARCH_DIR}")
+        install(TARGETS uc2_cam_worker_mvs DESTINATION uc2_cam_py)
+    endif()
 
     # The SDK runtime goes into the package as uc2_cam_py/_mvs/ (the SDK's own
     # layout), so an installed uc2_cam_py needs neither External/hik nor /opt/MVS.
-    # Without the SDK there is nothing to install: the package then offers only
-    # the simulated camera.
+    # Without the SDK there is nothing to install: the package then offers the
+    # other vendors only.
     if(HIK_HAVE_MVS)
         # A wheel cannot hold symlinks: each one is installed as a copy under its own
         # name - the SDK loads its parts by these unversioned names - and the

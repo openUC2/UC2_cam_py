@@ -48,8 +48,8 @@ with uc2_cam_py.create_camera(vendor="HikRobot", connection_type="USB3",
   file (plus a `.json` sidecar) in `image_file_path`, by a writer thread that never blocks the
   camera. `store_image_data` can be switched at any time, also while recording (§4).
 - **One process per camera.** By default (`separate_process=True`) each camera runs in a
-  process of its own (`uc2_cam_worker`): device, acquisition thread, disk writer and all SDK
-  threads. The kernel spreads these processes over the CPU cores, and a crashing camera SDK
+  process of its own: device, acquisition thread, disk writer and all SDK threads. The MVS SDK
+  is only ever loaded there, never into the application. The kernel spreads these processes over the CPU cores, and a crashing camera SDK
   ends only its own process. Settings travel over a socket; images do not - the ring buffer
   lives in shared memory and is read zero-copy as before (§7.9).
 - **Units at the interface:** exposure in **ms**, frame rate in **1/s**, gain in **dB**,
@@ -69,14 +69,14 @@ create_camera(vendor=None, connection_type=None, serial=None, index=None, buffer
 | `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"`, `"Simulated"` or `"V4L2"` (USB webcam, *addition*, §8), case-insensitive. |
 | `connection_type` | `str \| None` | `None` (any) | `"USB3"` or `"GigE"` (GigE Vision), case-insensitive; `"USB2"` for V4L2 webcams. Restricts the device search. |
 | `serial` | `str \| None` | `None` | Serial number of the camera to open. |
-| `index` | `int ≥ 0 \| None` | `None` | Index among the cameras of `connection_type` (order of `list_devices()`). |
+| `index` | `int ≥ 0 \| None` | `None` | Index among the cameras of `connection_type` (order of `list_cameras()`). |
 | `buffer_size` | `int ≥ 2 \| None` | `None` → `defaults.BUFFER_SIZE` (16) | Number of images (slots) in the ring buffer. |
 | `start_on_init` | `bool` | `False` | Start acquisition immediately after initialisation. |
 | `image_file_path` | `str \| PathLike \| None` | `None` → `defaults.IMAGE_FILE_PATH` (`~/UC2_recordings`) | Directory for the recorded data; created if missing. |
 | `store_image_data` | `bool` | `True` | Write every image to disk (in `image_file_path`). Can be switched later with the setting of the same name ([§4](#4-settings-readwrite)). |
 | `logger` | logger-like `\| None` | `None` → `logging.getLogger("uc2_cam_py")` | Object with `error`, `warning` (or `warn`), `info`, `debug` methods. |
 | `debug_window` | `bool` | `False` | *Addition.* Show the newest image in a window until `close()` (X11, 8-bit grey view, contrast stretched). The **only** way to open a window. Without X11: ERROR, no exception, the camera works without the window. |
-| `separate_process` | `bool \| None` | `None` → `defaults.SEPARATE_PROCESS` (`True`) | *Addition.* Run the camera in a process of its own (Linux), see [§7.9](#79-camera-process). `False` keeps it in this process, e.g. for a debugger. |
+| `separate_process` | `bool \| None` | `None` → `defaults.SEPARATE_PROCESS` (`True`) | *Addition.* Run the camera in a process of its own (Linux), see [§7.9](#79-camera-process). `False` keeps it in this process, e.g. for a debugger; HikRobot cameras refuse that (`ValueError`). |
 | `**vendor_options` | | | *Addition.* Vendor-specific extras, see [§8](#8-vendors). |
 
 **Camera selection:**
@@ -362,7 +362,7 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
 - **Which logger.** Python-side messages of a camera go to its `logger`. The C++ messages of a
   camera process (SDK, ring buffer, disk writer) carry that camera's tag and go to **its**
   `logger`, also with several cameras. Messages of the C++ core in this process
-  (`separate_process=False`, SDK enumeration) are forwarded to the logger of the most recently
+  (`separate_process=False`, the camera search) are forwarded to the logger of the most recently
   created camera, or to `logging.getLogger("uc2_cam_py")`.
 - **Levels.** C++ levels map to `error` / `warning` / `info` / `debug`.
 - **GIL.** C++ threads never wait for the GIL. They put messages into a queue, and a Python
@@ -398,13 +398,19 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
 
 ### 7.9 Camera process
 
-With `separate_process=True` (the default) `create_camera` starts the program `uc2_cam_worker`
+With `separate_process=True` (the default) `create_camera` starts a program of its own
 (installed next to the extension module) and opens the camera in it. Linux only.
+
+| Program | Serves | Camera SDK |
+|---|---|---|
+| `uc2_cam_worker` | Simulated, V4L2 | none |
+| `uc2_cam_worker_mvs` | HikRobot (opening and searching) | MVS |
 
 - **Visible.** `process_id` is its pid; in `ps`/`top`/`htop` it is called `uc2cam-<serial>`.
 - **Same version.** The camera process reports its version when it starts. If it differs from
-  the package's (a stale `uc2_cam_worker` from another build), `create_camera` raises
-  `RuntimeError` naming both versions. `uc2_cam_worker --version` prints the version by hand.
+  the package's (a stale program from another build), `create_camera` raises `RuntimeError`
+  naming both versions; the same holds for a program that speaks another protocol.
+  `uc2_cam_worker --version` prints the version by hand.
 - **Images.** Every session's ring buffer is a sealed memfd that the camera process hands over;
   this process maps it and reads it zero-copy. `ImgData` keeps its mapping alive - also after
   `close()` and also after the camera process has died. Nothing the camera process does can
@@ -419,9 +425,17 @@ With `separate_process=True` (the default) `create_camera` starts the program `u
   If the application dies without `close()`, the camera process notices that its socket has
   closed, closes the camera properly - a recording file is complete - and ends. SIGINT
   (Ctrl+C) is ignored by the camera process; closing is the application's business.
-- **SDK.** The camera process uses the same SDK copy (`uc2_cam_py/_mvs`) and inherits the
-  environment `_sdk_env` set up. Enumeration (`list_cameras`, `list_devices`) still runs in
-  this process.
+- **SDK.** Only `uc2_cam_worker_mvs` loads the MVS SDK, from the copy in the package
+  (`uc2_cam_py/_mvs`). The variables the SDK needs are set for that process only; the
+  application's `os.environ` stays as it is. An SDK that crashes, hangs or is missing therefore
+  affects HikRobot cameras only. `uc2_cam_worker_mvs --sdk-path` prints the directory of the
+  SDK it loaded.
+- **Search.** `list_cameras()` starts `uc2_cam_worker_mvs` for a moment to search for HikRobot
+  cameras (about 130 ms). If it fails or does not answer within 30 s, that is a WARNING, and the
+  cameras of the other vendors are listed all the same.
+- **`separate_process=False`** exists for the simulated camera and V4L2. For HikRobot it raises
+  `ValueError`, because it would load the SDK into the application. To debug the camera code,
+  attach to the camera process: `gdb -p <camera.process_id>`.
 
 ### 7.10 Waiting for new images and callbacks
 
@@ -556,11 +570,13 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
 
 ### HikRobot (`HikRobotCamera`, MVS SDK)
 - **Availability.** Needs a build with the MVS SDK (`External/hik/MVS`, see the README). Without
-  it the package still works, with the simulated camera only:
+  it the package still works, with the other vendors:
   - importing `uc2_cam_py` logs one ERROR that says so and how to add the SDK,
-  - `vendors()` and `list_cameras()` leave HikRobot out, `list_devices()` is empty,
+  - `vendors()` and `list_cameras()` leave HikRobot out,
   - `create_camera(vendor="HikRobot")` - also as the default vendor - raises `RuntimeError`
     (and logs it); it does not fall back to the simulated camera.
+- **Always in a process of its own** (`uc2_cam_worker_mvs`, §7.9): `separate_process=False`
+  raises `ValueError`.
 - **Firmware nodes and units:**
   - `ExposureTime` in µs, converted to ms,
   - `Gain` in dB,
@@ -586,8 +602,8 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
 - **Model table.** `uc2_cam_py.hikrobot.MODELS` holds pixel pitch, size and count per model,
   for what the firmware does not report. It is **empty** for now: add models only with values
   from their datasheet.
-- **Device list.** `uc2_cam_py.list_devices(connection_type=None)` lists the connected cameras,
-  e.g. to find serial numbers.
+- **Device list.** `uc2_cam_py.list_cameras()` lists the connected cameras, e.g. to find serial
+  numbers; for HikRobot `CameraInfo` also has the `user_name` and, with GigE, the `ip`.
 
 ### Simulated (`SimulatedCamera`)
 - **Purpose.** A camera without hardware, for tests and development, running through the same
@@ -666,10 +682,8 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
 
 | Name | Description |
 |---|---|
-| `uc2_cam_py.list_devices(connection_type=None)` | Connected HikRobot cameras (`DeviceInfo`: transport, model_name, serial, user_name, ip). |
-| `uc2_cam_py.list_cameras()` | Every camera that can be opened, over all vendors: `list[CameraInfo]` (`vendor`, `model`, `serial`, `connection_type` — `""` for the simulated camera — and `device`, the stable path of a V4L2 webcam, else `None`), in the order of `vendors()`. A vendor whose search fails is skipped with a WARNING. Open one with `create_camera(vendor=info.vendor, serial=info.serial)`, a V4L2 webcam with `create_camera(vendor="V4L2", device=info.device)`. |
+| `uc2_cam_py.list_cameras()` | Every camera that can be opened, over all vendors: `list[CameraInfo]` (`vendor`, `model`, `serial`, `connection_type` — `""` for the simulated camera —, `device`, the stable path of a V4L2 webcam, else `None`, and for HikRobot `user_name` and `ip`, else `""`), in the order of `vendors()`. A vendor whose search fails is skipped with a WARNING. Open one with `create_camera(vendor=info.vendor, serial=info.serial)`, a V4L2 webcam with `create_camera(vendor="V4L2", device=info.device)`. |
 | `python -m uc2_cam_py` | Interactive: lists the cameras (index, name, vendor, connection, serial), opens the one whose index is typed with `debug_window=True` and `store_image_data=False`, and runs until Enter, Ctrl+C or the window is closed. |
-| `uc2_cam_py.run_connection_test(index=-1, frames=0, snapshot="")` | Quick diagnostic of a HikRobot camera (grab, snapshot; no window — without `snapshot` the first image goes to `snapshot.png`). |
 | `uc2_cam_py.defaults` | Default values (vendor, buffer size, warning threshold, recording path); to be overridden by `config.yaml` later. |
 | `uc2_cam_py.vendors()` | Available vendor names. A vendor this build cannot drive is left out: without the MVS SDK, `"HikRobot"`; without `linux/videodev2.h`, `"V4L2"`. |
 
@@ -767,7 +781,7 @@ camera first).
 - `ImgData.to_rgba()` (8-bit RGBA display image, optionally scaled, §7.11),
 - `ImgMetaData.dtype`, `ImgMetaData.wall_time_ns()`,
 - `can_set_roi`, `model`, `pixel_format`, `image_size`, `recording_file`,
-- `vendor_options`, `list_devices`, `list_cameras` / `CameraInfo`, `debug_window`,
+- `vendor_options`, `list_cameras` / `CameraInfo`, `debug_window`,
 - `separate_process` and `process_id` (one process per camera),
 - `wait_for_image()` and `set_image_callback()` (new images without polling, §7.10),
 - `start(write_stats=True)` and the write statistics in the sidecar (§7.5),

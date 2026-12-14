@@ -84,6 +84,8 @@ class CameraInfo:
             ``""`` for a simulated camera.
         device (str | None): V4L2 only: the stable path of the camera,
             ``/dev/v4l/by-id/...`` (addition). None for the other vendors.
+        user_name (str): HikRobot only: the name the user gave the camera (may be empty).
+        ip (str): HikRobot only: current IP address of a GigE camera, else ``""``.
     """
 
     vendor: str
@@ -91,16 +93,21 @@ class CameraInfo:
     serial: str
     connection_type: str
     device: str | None = None
+    user_name: str = ""
+    ip: str = ""
 
 
 def list_cameras() -> list[CameraInfo]:
     """All cameras that can be opened, over every vendor (in the order of :func:`vendors`).
 
-    A vendor whose search fails (e.g. its SDK is not initialised) is skipped
-    with a warning; the others are still listed.
+    HikRobot cameras are searched in a camera process that ends again afterwards,
+    so their SDK is never loaded into this process. A vendor whose search fails
+    (e.g. its SDK cannot be loaded) is skipped with a warning; the others are
+    still listed.
 
     Returns:
-        list[CameraInfo]: One entry per camera.
+        list[CameraInfo]: One entry per camera. Among the cameras of one vendor
+        and connection type, the order is that of ``create_camera(index=...)``.
     """
     found: list[CameraInfo] = []
     for cls in _VENDORS.values():
@@ -1113,8 +1120,9 @@ def create_camera(
             to disk - in a process of its own (Linux), so several cameras are
             spread over the CPU cores without further ado and a crashing camera
             SDK cannot take this process down. Images are still read zero-copy
-            (shared memory). False runs it in this process (e.g. for a debugger);
-            None -> ``defaults.SEPARATE_PROCESS`` (True).
+            (shared memory). False runs it in this process (e.g. for a debugger),
+            which HikRobot refuses with a ValueError: its SDK is never loaded
+            here. None -> ``defaults.SEPARATE_PROCESS`` (True).
         **vendor_options: Vendor-specific extras (Simulated: ``pixel_format``,
             ``sensor_width``, ``sensor_height``, ``frame_rate``; V4L2: ``device``,
             ``pixel_format``, ``width``, ``height``, ``frame_rate``).

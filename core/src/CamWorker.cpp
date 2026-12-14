@@ -6,20 +6,19 @@
 #include "UC2Version.h"
 #include "hikLog.h"
 
-#if HIK_HAVE_MVS
-#include "HikCamera.h"
-#include "MvsCamera.h"
-#endif
 #if HIK_HAVE_V4L2
 #include "V4l2Camera.h"
 #endif
 
 #include <signal.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -144,7 +143,7 @@ double parseReal(const char* who, const std::string& key, const std::string& val
 class Worker
 {
 public:
-    explicit Worker(int sock) : m_sock(sock) {}
+    Worker(int sock, const WorkerVendor* sdk) : m_sock(sock), m_sdk(sdk) {}
 
     int run();
 
@@ -153,6 +152,10 @@ private:
     /// should end (after Close).
     bool handle(Message& req);
     void open(Message& req);
+    void listDevices(Message& req);
+    /// Open a camera that needs no SDK.
+    void openBuiltin(const std::string& vendor, const std::string& connection, const std::string& serial,
+                     int64_t index, const WorkerVendor::Options& options);
     void announceRing();
     /// Response to @p req: success, the acquisition state, then the payload
     /// @p fill appends.
@@ -164,9 +167,9 @@ private:
     void closeCamera();
 
     int                          m_sock;
+    const WorkerVendor*          m_sdk;            ///< the only vendor served, or null: Simulated and V4L2
     std::shared_ptr<CameraBase>  m_cam;
     SimCamera*                   m_sim = nullptr;
-    bool                         m_sdk = false;
     std::shared_ptr<RingBuffer>  m_announced;      ///< last ring sent to the application
     int64_t                      m_generation = 0;
 };
@@ -245,7 +248,7 @@ void Worker::open(Message& req)
     const int64_t     index      = i64(req, "index");
     const uint32_t    level      = u32(req, "log level");
     const uint32_t    n          = u32(req, "option count");
-    std::vector<std::pair<std::string, std::string>> options;
+    WorkerVendor::Options options;
     for (uint32_t i = 0; i < n; ++i)
     {
         std::string key   = str(req, "option key");
@@ -254,25 +257,36 @@ void Worker::open(Message& req)
     }
     setLogLevel(static_cast<LogLevel>(level));
 
-    if (vendor == "HikRobot")
+    if (m_sdk == nullptr)
     {
-#if HIK_HAVE_MVS
-        if (!options.empty())
-        {
-            throw std::invalid_argument("HikCamera: unexpected option '" + options.front().first + "'");
-        }
-        if (!MvsCamera::initSdk())
-        {
-            throw std::runtime_error("HikCamera: MVS SDK initialisation failed");
-        }
-        m_sdk = true;
-        m_cam = std::make_shared<HikCamera>(connection, serial, static_cast<int>(index));
-#else
-        (void)index;   // only HikRobot selects by index
-        throw std::runtime_error("HikRobot cameras are not available: uc2_cam_py was built without the MVS SDK");
-#endif
+        openBuiltin(vendor, connection, serial, index, options);
     }
-    else if (vendor == "Simulated")
+    else if (vendor == m_sdk->name)
+    {
+        m_cam = m_sdk->open(connection, serial, static_cast<int>(index), options);
+    }
+    else
+    {
+        throw std::invalid_argument("this camera process serves " + std::string(m_sdk->name) + " cameras, not '"
+                                    + vendor + "'");
+    }
+
+    // Visible in ps/top/htop: which process serves which camera.
+    const std::string name = ("uc2cam-" + m_cam->serial()).substr(0, 15);
+    ::prctl(PR_SET_NAME, name.c_str(), 0, 0, 0);
+    DBG("uc2_cam_worker " + std::to_string(::getpid()) + ": serving " + m_cam->vendor() + " "
+        + m_cam->model() + " " + m_cam->serial());
+
+    reply(req, [this](Message& m) {
+        m.putStr(m_cam->vendor()).putStr(m_cam->model()).putStr(m_cam->serial())
+         .putStr(m_cam->connectionType()).putI64(m_cam->index());
+    });
+}
+
+void Worker::openBuiltin(const std::string& vendor, const std::string& connection, const std::string& serial,
+                         int64_t index, const WorkerVendor::Options& options)
+{
+    if (vendor == "Simulated")
     {
         SimCamera::Options o;
         if (!serial.empty())     { o.serial = serial; }
@@ -326,16 +340,25 @@ void Worker::open(Message& req)
     {
         throw std::invalid_argument("unknown vendor '" + vendor + "'");
     }
+}
 
-    // Visible in ps/top/htop: which process serves which camera.
-    const std::string name = ("uc2cam-" + m_cam->serial()).substr(0, 15);
-    ::prctl(PR_SET_NAME, name.c_str(), 0, 0, 0);
-    DBG("uc2_cam_worker " + std::to_string(::getpid()) + ": serving " + m_cam->vendor() + " "
-        + m_cam->model() + " " + m_cam->serial());
-
-    reply(req, [this](Message& m) {
-        m.putStr(m_cam->vendor()).putStr(m_cam->model()).putStr(m_cam->serial())
-         .putStr(m_cam->connectionType()).putI64(m_cam->index());
+void Worker::listDevices(Message& req)
+{
+    const std::string vendor = str(req, "vendor");
+    const uint32_t    level  = u32(req, "log level");
+    setLogLevel(static_cast<LogLevel>(level));
+    if (m_sdk == nullptr || vendor != m_sdk->name)
+    {
+        throw std::invalid_argument("this camera process cannot search for '" + vendor + "' cameras");
+    }
+    ::prctl(PR_SET_NAME, "uc2cam-search", 0, 0, 0);
+    const std::vector<DeviceSummary> found = m_sdk->list();
+    reply(req, [&found](Message& m) {
+        m.putU32(static_cast<uint32_t>(found.size()));
+        for (const DeviceSummary& d : found)
+        {
+            m.putStr(d.transport).putStr(d.modelName).putStr(d.serial).putStr(d.userName).putStr(d.ip);
+        }
     });
 }
 
@@ -345,6 +368,10 @@ bool Worker::handle(Message& req)
     {
     case Op::Open:
         open(req);
+        return true;
+
+    case Op::ListDevices:
+        listDevices(req);
         return true;
 
     case Op::CanSet:
@@ -716,19 +743,20 @@ int Worker::run()
     m_cam.reset();
     m_sim = nullptr;
     m_announced.reset();
+    // From here on messages go to the application's stderr, past its logging setup:
+    // only what matters, not the SDK's "Finalizing" after every camera search.
     setLogSink(nullptr, nullptr);
-#if HIK_HAVE_MVS
-    if (m_sdk)
+    setLogLevel(LogLevel::Warning);
+    if (m_sdk != nullptr)
     {
-        MvsCamera::finalizeSdk();
+        m_sdk->shutdown();
     }
-#endif
     return 0;
 }
 
 } // namespace
 
-int runCameraWorker(int sock)
+int runCameraWorker(int sock, const WorkerVendor* sdk)
 {
     ::signal(SIGINT, SIG_IGN);
     ::signal(SIGPIPE, SIG_IGN);
@@ -739,8 +767,50 @@ int runCameraWorker(int sock)
     ::sigaction(SIGTERM, &sa, nullptr);
     ::sigaction(SIGHUP, &sa, nullptr);
 
-    Worker w(sock);
+    Worker w(sock, sdk);
     return w.run();
+}
+
+int cameraWorkerMain(int argc, char** argv, const WorkerVendor* sdk)
+{
+    const std::string path = (argc > 0) ? argv[0] : "uc2_cam_worker";
+    const std::string self = path.substr(path.rfind('/') + 1);   // npos + 1 == 0: no slash
+    int fd = 3;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--version") == 0)
+        {
+            std::printf("%s %s\n", self.c_str(), version());
+            return 0;
+        }
+        if (sdk != nullptr && std::strcmp(argv[i], "--sdk-path") == 0)
+        {
+            std::printf("%s\n", sdk->sdkPath().c_str());
+            return 0;
+        }
+        if (std::strcmp(argv[i], "--fd") == 0 && i + 1 < argc)
+        {
+            fd = std::atoi(argv[++i]);
+        }
+        else
+        {
+            std::fprintf(stderr, "usage: %s [--fd N] | --version%s   (started by uc2_cam_py, not by hand)\n",
+                         self.c_str(), sdk != nullptr ? " | --sdk-path" : "");
+            return 2;
+        }
+    }
+
+    struct stat st;
+    int type = 0;
+    socklen_t len = sizeof(type);
+    if (::fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode)
+        || ::getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) != 0 || type != SOCK_SEQPACKET)
+    {
+        std::fprintf(stderr, "%s: file descriptor %d is not the socket of a uc2_cam_py application - "
+                             "this program is started by uc2_cam_py, not by hand\n", self.c_str(), fd);
+        return 2;
+    }
+    return runCameraWorker(fd, sdk);
 }
 
 } // namespace hik

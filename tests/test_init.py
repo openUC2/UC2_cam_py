@@ -7,7 +7,7 @@ import pytest
 import uc2_cam_py
 from uc2_cam_py import defaults
 
-from conftest import SIM_OPTIONS, hik_camera_connected, wait_for_frames
+from conftest import SIM_OPTIONS, hik_camera_connected, hik_cameras, wait_for_frames
 
 
 def test_first_camera_is_opened_without_serial_and_index(open_camera) -> None:
@@ -126,10 +126,10 @@ def test_without_the_mvs_sdk_only_the_simulated_camera_is_available(monkeypatch,
 def test_hikrobot_by_serial_and_index(open_camera) -> None:
     if not hik_camera_connected():
         pytest.skip("no HikRobot camera connected")
-    first = uc2_cam_py.list_devices()[0]
+    first = hik_cameras()[0]
     cam = open_camera("HikRobot", serial=first.serial)
     assert cam.serial == first.serial
-    assert cam.connection_type == first.transport
+    assert cam.connection_type == first.connection_type
     cam.close()
     assert open_camera("HikRobot", index=0).serial == first.serial
 
@@ -156,9 +156,24 @@ def test_list_cameras_skips_a_vendor_whose_search_fails(monkeypatch, caplog) -> 
 
 
 @pytest.mark.hardware
-def test_list_cameras_lists_every_hikrobot_camera() -> None:
-    if not hik_camera_connected():
+def test_list_cameras_lists_every_hikrobot_camera_also_while_one_records(open_camera) -> None:
+    hik = hik_cameras()
+    if not hik:
         pytest.skip("no HikRobot camera connected")
-    hik = [c for c in uc2_cam_py.list_cameras() if c.vendor == "HikRobot"]
-    assert [c.serial for c in hik] == [d.serial for d in uc2_cam_py.list_devices()]
-    assert all(c.connection_type in uc2_cam_py.CONNECTION_TYPES for c in hik)
+    assert all(c.serial and c.connection_type in uc2_cam_py.CONNECTION_TYPES for c in hik)
+    assert all(bool(c.ip) == (c.connection_type == "GigE") for c in hik)
+    cam = open_camera("HikRobot", index=0, start_on_init=True)
+    wait_for_frames(cam, 2)
+    assert [c.serial for c in hik_cameras()] == [c.serial for c in hik]   # searched in another process
+    before = cam.get_last_image()
+    assert before is not None
+    wait_for_frames(cam, before.sequence + 5)                             # and the recording goes on
+
+
+@pytest.mark.skipif(not uc2_cam_py._hik.HAVE_MVS, reason="built without the MVS SDK: HikRobot is not searched")
+def test_list_cameras_takes_over_what_the_camera_process_found(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    found = [SimpleNamespace(transport="GigE", model_name="MV-X", serial="123", user_name="left", ip="10.0.0.7")]
+    monkeypatch.setattr(uc2_cam_py.hikrobot._process, "list_devices", lambda vendor: found)
+    assert hik_cameras() == [uc2_cam_py.CameraInfo("HikRobot", "MV-X", "123", "GigE", user_name="left", ip="10.0.0.7")]

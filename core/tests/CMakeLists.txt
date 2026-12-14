@@ -1,5 +1,6 @@
 # ---------------------------------------------------------------------------
-# C++ unit tests for hikcam_core, built with Catch2 v3.
+# C++ unit tests, built with Catch2 v3: hikcam_core_tests for everything without
+# a camera SDK, hikcam_mvs_tests for the MVS SDK's side (only in a build with it).
 #
 # Enabled from the parent via -DHIK_BUILD_TESTS=ON. Catch2 is fetched at
 # configure time (needs network once, then it is cached in the build tree).
@@ -33,24 +34,12 @@ set(HIK_TEST_SOURCES
     test_worker.cpp
     test_image_convert.cpp)
 
-# Tests of the code that talks to the MVS SDK: only in a build with it.
-if(HIK_HAVE_MVS)
-    list(APPEND HIK_TEST_SOURCES
-        test_mvserror.cpp
-        test_captureoptions.cpp
-        test_sdk_smoke.cpp
-        test_roi_align.cpp)
-endif()
-
 # The V4L2 layer (USB webcams): only in a build with it.
 if(HIK_HAVE_V4L2)
     list(APPEND HIK_TEST_SOURCES test_v4l2.cpp)
 endif()
 
 # Camera-dependent integration tests (opt-in).
-if(HIK_ENABLE_HARDWARE_TESTS AND HIK_HAVE_MVS)
-    list(APPEND HIK_TEST_SOURCES test_capture_hw.cpp)
-endif()
 if(HIK_ENABLE_HARDWARE_TESTS AND HIK_HAVE_V4L2)
     list(APPEND HIK_TEST_SOURCES test_v4l2_hw.cpp)   # SKIPs without a USB webcam
 endif()
@@ -67,14 +56,30 @@ target_include_directories(hikcam_core_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR
 # the wrong software version (fake_worker.cpp).
 add_executable(uc2_cam_fake_worker fake_worker.cpp)
 target_link_libraries(uc2_cam_fake_worker PRIVATE ${HIK_CAM_CORE_TARGET_NAME})
-if(HIK_HAVE_MVS)
-    set_target_properties(uc2_cam_fake_worker PROPERTIES BUILD_RPATH "${MVS_LIB_DIR}")
-endif()
 
 add_dependencies(hikcam_core_tests uc2_cam_worker uc2_cam_fake_worker)
 target_compile_definitions(hikcam_core_tests PRIVATE
     UC2_CAM_WORKER_PATH="$<TARGET_FILE:uc2_cam_worker>"
     UC2_CAM_FAKE_WORKER_PATH="$<TARGET_FILE:uc2_cam_fake_worker>")
+
+# Everything that uses the MVS SDK, in this process or in uc2_cam_worker_mvs.
+if(HIK_HAVE_MVS)
+    set(HIK_MVS_TEST_SOURCES
+        test_mvserror.cpp
+        test_mvs_pixelformats.cpp
+        test_sdk_smoke.cpp
+        test_roi_align.cpp
+        test_worker_mvs.cpp)
+    if(HIK_ENABLE_HARDWARE_TESTS)
+        list(APPEND HIK_MVS_TEST_SOURCES test_capture_hw.cpp)   # SKIPs without a camera
+    endif()
+    add_executable(hikcam_mvs_tests ${HIK_MVS_TEST_SOURCES})
+    target_link_libraries(hikcam_mvs_tests PRIVATE hikcam_mvs Catch2::Catch2WithMain)
+    set_target_properties(hikcam_mvs_tests PROPERTIES BUILD_RPATH "${MVS_LIB_DIR}")
+    add_dependencies(hikcam_mvs_tests uc2_cam_worker_mvs)
+    target_compile_definitions(hikcam_mvs_tests PRIVATE
+        UC2_CAM_WORKER_MVS_PATH="$<TARGET_FILE:uc2_cam_worker_mvs>")
+endif()
 
 # Register each Catch2 TEST_CASE with CTest so `ctest` lists them individually.
 #
@@ -85,3 +90,7 @@ target_compile_definitions(hikcam_core_tests PRIVATE
 # goes red on any machine without a camera attached.
 catch_discover_tests(hikcam_core_tests
     PROPERTIES SKIP_RETURN_CODE 4)
+if(HIK_HAVE_MVS)
+    catch_discover_tests(hikcam_mvs_tests
+        PROPERTIES SKIP_RETURN_CODE 4)
+endif()

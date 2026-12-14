@@ -4,6 +4,54 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (see "Versioning" in the README).
 
+## [Unreleased]
+
+**Breaks existing programs** that use one of the functions in the table. Only the processes of
+HikRobot cameras load the MVS SDK now, never the application. An SDK that crashes, hangs or is
+missing affects HikRobot cameras only, and its FFmpeg no longer meets that of OpenCV, PyAV or Qt
+in your program.
+
+| Until 3.0.0 | Now |
+|---|---|
+| `list_devices(connection_type)` | `list_cameras()`, filtered by `info.vendor` and `info.connection_type` |
+| `DeviceInfo`: `transport`, `model_name`, `serial`, `user_name`, `ip` | `CameraInfo`: `connection_type`, `model`, `serial`, `user_name`, `ip` |
+| `run_connection_test()`, the program `HikStandAlone` | `uv run main` (`python -m uc2_cam_py`) |
+| `initialize()`, `finalize()` | not needed; the camera process does that itself |
+| `create_camera(vendor="HikRobot", separate_process=False)` | raises `ValueError`; to debug: `gdb -p <camera.process_id>` |
+
+### Added
+
+- `CameraInfo.user_name` and `CameraInfo.ip` (HikRobot; `""` for other vendors).
+- `uc2_cam_worker_mvs --sdk-path` prints the directory of the MVS SDK that gets loaded, also
+  without a camera.
+
+### Changed
+
+- **One camera program per SDK:** `uc2_cam_worker_mvs` serves HikRobot cameras and searches for
+  them, `uc2_cam_worker` (Simulated, V4L2) links no SDK any more. Before, the process of a
+  simulated camera loaded the MVS SDK, too.
+- `import uc2_cam_py` neither loads nor initialises an SDK and leaves `os.environ` alone. It used
+  to set `ALLUSERSPROFILE` and `MVCAM_*`; now only the HikRobot processes get them.
+- `list_cameras()` searches HikRobot cameras in a process that ends again afterwards: 130 ms
+  instead of 100 ms. A search that hangs ends after 30 s with a WARNING.
+- C++: the MVS SDK is in a library of its own, `hikcam_mvs` (`MvsCamera`, `MvsError`, `HikCamera`);
+  `hikcam_core` is free of it. The protocol between application and camera process is version 6.
+
+### Removed
+
+- The functions in the table; in `_hik` also `HikCamera` and `sdk_path()`.
+- C++: `CaptureApp.h` with `runCapture()` and `hik::listDevices()`; `MvsCamera::displayFrame()` and
+  `saveFrame()`, which only `HikStandAlone` used.
+
+### Fixed
+
+- A package whose MVS libraries are missing or damaged can be imported again. Before, the import
+  failed with an `ImportError`, so webcams and the simulated camera did not work either.
+- A camera process that speaks another protocol (a stale program from another build) is refused at
+  once, with the advice to reinstall. Before, `create_camera` waited 30 s and then said "did not
+  start".
+- Closing a HikRobot camera no longer prints `DEBUG: HIK::Finalizing SDK.` to stderr.
+
 ## [3.0.0] - 2026-12-14
 
 ### Changed

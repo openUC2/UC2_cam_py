@@ -1,171 +1,156 @@
-<!-- Stand 2026-12-02: Freigegeben und umgesetzt 2026-12-02, nicht committet. Ergebnis: STATUS,
-     oberster Eintrag. Der vorige Inhalt dieser Datei (Plan „ImgData.to_rgba()“, umgesetzt) steht
-     in git unter Commit c649027. -->
+<!-- Stand 2026-12-14: Freigegeben und umgesetzt 2026-12-14, noch nicht committet. Ergebnis: STATUS, oberster Eintrag.
+     Der vorige Inhalt dieser Datei (Plan „Full-Policy aus Python“, umgesetzt) steht in git unter
+     Commit 5394ceb. -->
 
-# Plan: `Camera.start(full_policy=…, wait_timeout_ms=…)` – Full-Policy des Rings aus Python wählbar
+# Plan: MVS-SDK nur noch im Kamera-Prozess
 
 ## Kontext
 
-Der Ringbuffer kennt `FullPolicy::Overwrite` und `FullPolicy::Wait`. Erreichbar ist das heute
-nur für C++-Nutzer, die einen `RingBuffer` selbst bauen. `CameraBase::start()` setzt fest
-`Overwrite` ([CameraBase.cpp:308](core/src/CameraBase.cpp#L308)). `BufferConfig` hat kein Feld
-dafür, und auch IPC und Bindings kennen den Wert nicht. Wenn die Platte nicht mitkommt, verliert
-eine Aufnahme aus Python deshalb immer Frames im Ring.
+Das MVS-SDK wird heute auch im Hauptprozess geladen: `_hik` linkt `libMvCameraControl.so` fest, und
+`import uc2_cam_py` initialisiert es. Folgen (am 2026-12-14 geprüft):
 
-Ziel: `Camera.start()` bekommt `full_policy` (`"overwrite"` | `"wait"`) und `wait_timeout_ms`.
-Beide gelten für jede Datei der Aufnahme, auch nach einem Neustart durch `roi`/`binning`. Sie
-funktionieren in beiden Prozessmodellen. Die Docstrings und die Schnittstellen-Spezifikation
-werden ergänzt.
+- Ein Absturz des SDK beim Import oder bei der Suche trifft die Anwendung.
+- Das FFmpeg des SDK landet in der Anwendung und kann auf OpenCV, PyAV oder Qt treffen.
+- Fehlt die Bibliothek zur Laufzeit, scheitert der ganze Import, auch für V4L2 und Simulated.
+- **Auch `uc2_cam_worker` linkt das SDK fest.** Selbst der Prozess einer simulierten Kamera lädt es.
+  Nur den Hauptprozess zu bereinigen reicht also nicht: Fehlt die Bibliothek, startet auch der
+  Prozess der Webcam nicht.
 
-**Entscheidungen des Nutzers (2026-12-02):**
-1. Das Aufwecken über Prozessgrenzen wird **behoben** (Warten in Scheiben, siehe Schritt 2).
-2. Gepinnte Slots bremsen unter `wait` weiterhin. Das bleibt so und wird **dokumentiert**.
+**Ziel:** Nur der Prozess einer HikRobot-Kamera lädt das MVS-SDK. Daheng passt danach ins selbe Muster.
 
-Vorlage für den ganzen Durchstich ist `write_stats` (Commit `5c018c3`). Es geht dieselben
-Schichten durch: BufferConfig → CameraBase → IPC (Protokoll 3) → Worker → Bindings → `.pyi` →
-`Camera.start` → Tests und Doku.
+**Entscheidungen des Nutzers (2026-12-14):**
+1. HikRobot läuft nur noch im eigenen Prozess; `separate_process=False` ist dort ein Fehler.
+   Simulated und V4L2 können weiter beides.
+2. `run_connection_test()` entfällt, ebenso `HikStandAlone` und `CaptureApp`. Ersatz: `uv run main`.
+3. Von `list_cameras()` und `list_devices()` bleibt nur `list_cameras()`.
+4. **Die Version bleibt 3.0.0.** Hochgezogen wird sie erst, wenn die anderen Kameras dabei sind.
+
+**`list_cameras()` / `list_devices()` heute:** `list_cameras()` sucht über alle Hersteller und liefert,
+was `create_camera()` braucht. `list_devices()` ist der ältere Weg nur für HikRobot. Zusätzlich liefert
+sie nur `user_name` und `ip`; beide kommen in `CameraInfo`.
+
+## Lösung in einem Bild
+
+```
+Anwendung: _hik ─→ hikcam_core (ohne SDK)
+   ├─ startet uc2_cam_worker      ─→ hikcam_core                  Simulated, V4L2
+   └─ startet uc2_cam_worker_mvs  ─→ hikcam_mvs ─→ MVS-SDK        HikRobot: öffnen und suchen
+      (später uc2_cam_worker_daheng ─→ hikcam_daheng ─→ Galaxy-SDK)
+```
+
+Ein Worker-Programm je SDK statt `dlopen`: Der Linker macht die Arbeit, zwei SDKs treffen nie in einem
+Prozess zusammen, und ein fehlendes SDK betrifft nur seinen Hersteller.
 
 ## Schritte
 
-### 1. Core: `BufferConfig` und `CameraBase::start()`
-- [CameraBase.h:130](core/include/CameraBase.h#L130): `BufferConfig` bekommt
-  `FullPolicy policy = FullPolicy::Overwrite;` und `uint32_t waitTimeoutMs = 1000;`
-  (Kommentare wie bei `writeStats`, mit Verweis auf `RingBuffer::Config`).
-- [CameraBase.cpp:305-310](core/src/CameraBase.cpp#L305-L310): Die feste Zeile
-  `rc.policy = FullPolicy::Overwrite;` wird ersetzt durch `rc.policy = m_cfg.policy;
-  rc.waitTimeoutMs = m_cfg.waitTimeoutMs;`.
-- Die INFO-Zeile beim Start ([CameraBase.cpp:345](core/src/CameraBase.cpp#L345)) nennt
-  zusätzlich `, wait policy (… ms)`, wenn `Wait` aktiv ist. Dann sieht man den Modus im Log.
+### 0. Plan ablegen
+Diesen Plan nach `.claude/currentPlan.md` kopieren und in STATUS.md als nächsten Schritt eintragen (vor
+Daheng). So übersteht er ein `/clear`.
 
-### 2. Ring: im Wait-Gate auch über Prozessgrenzen aufwachen
-Problem: Ein angehängter Leser (`attach()`, also der Python-Prozess bei `separate_process=True`)
-gibt seinen Pin frei und ruft dabei sein eigenes, prozesslokales `m_slotFreed.notify_all()` auf.
-Den Producer im Kameraprozess erreicht das nicht. Der wartet deshalb die volle
-`waitTimeoutMs` ab und überschreibt danach mit einer WARN-Meldung.
-- [UC2_RingBuff.cpp:1201-1222](core/src/UC2_RingBuff.cpp#L1201-L1222) `applyFullPolicy()`:
-  Bei `m_cfg.sharedMemory` wird in Scheiben gewartet, als Schleife über
-  `wait_for(min(kWaitSliceMs, Restzeit), pred)` bis zur Deadline (`steady_clock`). Mit
-  `kWaitSliceMs = 2` prüft der Producer das Prädikat (Acks und `pins`) etwa alle 2 ms neu. Das
-  passiert nur, solange er tatsächlich blockiert ist.
-- Ringe auf dem Heap behalten das eine `wait_for` von heute. Dort ändert sich nichts.
-- Das Shared-Memory-Layout ändert sich nicht (kein neuer futex, `kLayoutVersion` bleibt 2).
-- Kommentar am Gate und `RingBuff_REF.md` (Zeile zu `Wait`, §„Config“) ergänzen.
+### 1. CaptureApp und HikStandAlone entfernen
+- Löschen: `core/{include/CaptureApp.h,src/CaptureApp.cpp,tests/test_captureoptions.cpp}`,
+  `Examples/HikStandalone.cpp`, dazu die Einträge in `Examples/CMakeLists.txt`, `core/CMakeLists.txt`,
+  `core/tests/CMakeLists.txt` und `core/cmake/MvsProbe.cmake`.
+- `MvsCamera`: Was nur CaptureApp brauchte, entfällt: `displayFrame`, `saveFrame`, `SaveFormat`,
+  `preloadRenderLib()`.
+- `run_connection_test` aus Bindings, `_hik.pyi` und `__init__.py` entfernen.
+- `hik::listDevices()` fällt mit weg. `test_sdk_smoke.cpp` und `test_capture_hw.cpp` nehmen
+  `MvsCamera::enumerateDevices()`.
 
-### 3. IPC: Protokoll 4
-- [CamIpc.h:28](core/include/CamIpc.h#L28): `kProtocolVersion = 4` mit dem Kommentar
-  „4: SetBufferConfig carries policy and waitTimeoutMs“. Der Kommentar zu `Op::SetBufferConfig`
-  (Zeile 67) beschreibt alle Felder.
-- [RemoteCamera.cpp:721](core/src/RemoteCamera.cpp#L721): `.putU32(static_cast<uint32_t>(cfg.policy)).putU32(cfg.waitTimeoutMs)`.
-- [CamWorker.cpp:476-484](core/src/CamWorker.cpp#L476-L484): Beide Felder per `u32()` lesen.
-  Eine Policy > 1 wird mit `throw MalformedRequest("unknown full policy …")` abgewiesen, nach
-  dem vorhandenen Muster in derselben Datei.
+### 2. Bibliothek teilen: `hikcam_core` und `hikcam_mvs`
+- [core/CMakeLists.txt](../core/CMakeLists.txt): neue statische Bibliothek `hikcam_mvs` (`MvsCamera`,
+  `MvsError`, `HikCamera`). Include-Pfad, SDK-Bibliothek und `--disable-new-dtags` wandern von
+  `hikcam_core` dorthin.
+- `HIK_HAVE_MVS` ist kein öffentliches Define des Core mehr; `_hik` bekommt es privat für `HAVE_MVS`.
+- `_hik` und `uc2_cam_worker` brauchen keinen RPATH zum SDK mehr.
 
-### 4. Bindings und Stub
-- [hik_py.cpp:388-401](bindings/hik_py.cpp#L388-L401) `set_buffer_config` bekommt zwei neue
-  Argumente: `full_policy: str = "overwrite"` und `wait_timeout_ms: int = 1000`. Ein kleiner
-  Helfer übersetzt `"overwrite"`/`"wait"` in `hik::FullPolicy`. Jeder andere Wert löst
-  `py::value_error` aus. Der Docstring der Bindung wird ergänzt. Da `bindCameraApi` für
-  `CameraBase` und `RemoteCamera` gemeinsam ist, gilt das automatisch für beide Prozessmodelle.
-- [_hik.pyi:171-174](python/uc2_cam_py/_hik.pyi#L171-L174): Signatur und Einzeiler anpassen.
+### 3. Ein Worker je SDK
+- [CamWorker.h](../core/include/CamWorker.h): Struktur `WorkerVendor` (Name, `open`, `list`, `shutdown` als
+  Funktionszeiger) und `cameraWorkerMain(argc, argv, const WorkerVendor* sdk = nullptr)`. Die Prüfungen
+  aus dem heutigen `main()` ziehen dorthin um.
+- [CamWorker.cpp](../core/src/CamWorker.cpp): alle `#if HIK_HAVE_MVS` entfallen. Mit `sdk` bedient der
+  Prozess nur diesen Hersteller, ohne `sdk` Simulated und V4L2.
+- Neu `core/worker/uc2_cam_worker_mvs.cpp`: der `WorkerVendor` für HikRobot. Dazu `--sdk-path` als Ersatz
+  für `_hik.sdk_path()`; damit lässt sich ohne Kamera prüfen, welches SDK geladen wird.
+- [CMakeLists.txt](../CMakeLists.txt): `uc2_cam_worker_mvs` nach `uc2_cam_py/` installieren, mit
+  `INSTALL_RPATH $ORIGIN/_mvs/lib/<arch>`.
 
-### 5. Python: `Camera.start()`
-[camera.py:869-901](python/uc2_cam_py/camera.py#L869-L901):
-```python
-def start(
-    self,
-    write_stats: bool = False,
-    full_policy: Literal["overwrite", "wait"] = "overwrite",
-    wait_timeout_ms: int = 1000,
-) -> None:
-```
-- Prüfung nach dem Muster von `write_stats`, also vor der Prüfung `is_recording`:
-  - `full_policy` ist kein `str` → `TypeError`.
-  - `full_policy` ist nicht `"overwrite"`/`"wait"` → `ValueError`.
-  - `wait_timeout_ms` ist kein `int` oder ist ein `bool` → `TypeError`.
-  - `wait_timeout_ms` liegt nicht in `1 … 10000` → `ValueError`.
-- Obergrenze 10 s: Stop, ROI/Binning und Speicherpfad laufen über die IPC mit einer Frist von
-  `kSlowMs = 30000`. Läuft sie ab, wird der Kameraprozess beendet. Ein Producer im Gate darf
-  diese Frist zusammen mit dem `fsync` beim Stop nicht aufbrauchen.
-- Beide Werte gehen an `set_buffer_config(...)`.
-- Docstring, Args (englisch, im Stil des Bestands):
-  - `full_policy`: Was die Kamera tut, wenn der Slot, den sie als Nächstes beschreiben würde,
-    noch ein Bild enthält, das nicht fertig verarbeitet ist.
-    - `"overwrite"` (Standard): Die Kamera blockiert nie. Das älteste Bild wird überschrieben.
-      Ein langsamer Writer verliert dann Bilder in der Datei (`stream_stats`), und gehaltene
-      `ImgData` können ungültig werden (`is_valid()`).
-    - `"wait"`: Die Kamera wartet, bis der Disk-Writer das Bild gespeichert hat und kein
-      `ImgData` diesen Slot mehr hält. Das dauert höchstens `wait_timeout_ms`, danach wird doch
-      überschrieben, mit einer WARNING. Verloren gehen dann Bilder auf der Kameraseite (im
-      SDK), nicht in der Datei.
-    - Hinweis: Jedes `ImgData`, das man behält, auch über das Debug-Fenster oder den
-      Image-Callback, bremst unter `"wait"` die Kamera. Wer Bilder behalten will, kopiert sie
-      mit `data.copy()`.
-    - Ohne `store_image_data` schützt `"wait"` nur die gehaltenen Bilder.
-    - `stop()` kann bis zu `wait_timeout_ms` länger dauern.
-    - Gilt wie `write_stats` für jede Datei der Aufnahme, auch nach einem Neustart.
-  - `wait_timeout_ms`: Längste Wartezeit pro Bild unter `"wait"`, 1 … 10000 ms. Unter
-    `"overwrite"` wird der Wert ignoriert.
-  - Raises: `TypeError` und `ValueError` werden ergänzt.
-- Im Docstring der Klasse [data.py:30-38](python/uc2_cam_py/data.py#L30-L38) `ImgData` kommt
-  ein Satz dazu: Unter `start(full_policy="wait")` recycelt die Kamera einen gehaltenen Slot
-  erst nach `wait_timeout_ms`.
+### 4. Suche über den Worker (IPC-Protokoll 6)
+- [CamIpc.h](../core/include/CamIpc.h): `Op::ListDevices` ans Ende. Antwort: Anzahl, je Gerät die fünf Felder
+  von `DeviceSummary`.
+- [RemoteCamera](../core/include/RemoteCamera.h): statisch `listDevices(workerPath, vendor, environment)`.
+  Start, Hello und Versionsprüfung wandern aus dem Konstruktor in einen privaten, an den delegiert wird.
+  - **Achtung:** Danach läuft bei einer Ausnahme der Destruktor. Der Fehlerpfad beim Öffnen darf nicht
+    doppelt schließen und nicht in die 30-s-Frist laufen.
+- `spawn()` bekommt zusätzliche Umgebungsvariablen nur für das Kind.
+- Ein Worker mit anderem Protokoll wird sofort abgewiesen, mit einer Meldung, die „reinstall uc2_cam_py“
+  nennt. Heute verwirft `receiveLoop()` sein Hello nur als fehlerhaft, und der Konstruktor wartet 30 s,
+  bevor er „did not start“ meldet.
+- Exit-Code 127 erklärt die Fehlermeldung: „eine gemeinsame Bibliothek fehlt“.
+
+### 5. Python
+- [_process.py](../python/uc2_cam_py/_process.py): `worker_path(vendor)` wählt das Programm; neu
+  `list_devices(vendor)`.
+- [_sdk_env.py](../python/uc2_cam_py/_sdk_env.py): setzt nichts mehr in `os.environ`, sondern liefert die
+  Variablen für den MVS-Worker. Die Umgebung der Anwendung bleibt unberührt.
+- [hikrobot.py](../python/uc2_cam_py/hikrobot.py): `_discover()` über den Worker. `separate_process=False` →
+  `ValueError` mit Hinweis auf `gdb -p`, auch wenn der Wert aus `defaults` kommt.
+- [camera.py](../python/uc2_cam_py/camera.py): `CameraInfo` bekommt `user_name: str = ""` und `ip: str = ""`.
+- [__init__.py](../python/uc2_cam_py/__init__.py): keine Initialisierung beim Import. Es entfallen
+  `list_devices`, `run_connection_test`, `initialize`, `finalize`, `DeviceInfo`; in `_hik` zusätzlich
+  `HikCamera` und `sdk_path`.
+- Die Meldung ohne SDK („nur die simulierte Kamera“) gleich berichtigen; V4L2 geht auch.
 
 ### 6. Tests
-- **C++ Ring** (`core/tests/test_ringbuffer_shm.cpp`): Neuer Fall „unter Wait weckt ein
-  angehängter Leser den Producer, wenn er seinen Pin freigibt“. Aufbau: ein Ring mit
-  `sharedMemory`, `Wait`, `waitTimeoutMs = 5000` und `attach()` im selben Prozess (eigene
-  Condition Variable). Ablauf:
-  1. Ein Leser pinnt Slot 0.
-  2. Der Producer-Thread schreibt `slotCount + 1` Frames und blockiert dabei.
-  3. Nach etwa 50 ms gibt der Leser frei.
-  - Erwartet: Der Producer ist nach weniger als 1 s fertig, und `waitTimeouts() == 0`. Heute
-    wären es 5 s und 1 Timeout.
-- **C++ Worker** (`core/tests/test_worker.cpp`):
-  - Der rohe Request in Zeile 626 bekommt `.putU32(0).putU32(1000)`.
-  - Neuer Fall: Policy 7 wird als „malformed“ abgewiesen, der Prozess lebt weiter.
-  - Neuer Fall: `Wait` reist über SetBufferConfig. `bufferConfig()` ist nur lokal, deshalb wird
-    das Verhalten geprüft: Ein gepinntes Bild bleibt über mehrere Runden gültig.
-- **Python** (`tests/test_session.py`, Fixture `recorder` = beide Prozessmodelle):
-  - `start(full_policy="wait", wait_timeout_ms=5000)`, ein Bild holen und etwa 0,5 s warten
-    (Sim mit 100 fps und 8 Slots, also etwa 6 Runden). Erwartet: `img.is_valid()` ist `True`.
-    Danach `del img` und prüfen, dass wieder neue Bilder kommen.
-  - Gegenprobe unter `"overwrite"`: Das gehaltene Bild wird ungültig.
-  - Aufnahme mit `"wait"`: `stream_stats()` meldet `dropped == 0`.
-  - Ungültige Argumente: `full_policy=1` → `TypeError`, `"block"` → `ValueError`,
-    `wait_timeout_ms=0`/`10001` → `ValueError`, `True` → `TypeError`. In jedem Fall gilt danach
-    `not is_recording`.
-  - Die Policy bleibt über einen Neustart durch `roi` erhalten (gehaltenes Bild der zweiten
-    Session bleibt gültig).
+- **C++:** eigenes Programm `hikcam_mvs_tests` für alles mit SDK (`test_mvserror`, `test_roi_align`,
+  `test_sdk_smoke`, `test_capture_hw`, der PFNC-Vergleich aus `test_camera_helpers`), dazu
+  `test_worker_mvs.cpp`: Suche liefert eine Liste, ungültiger Anschluss → `invalid_argument`.
+  `hikcam_core_tests` läuft ohne SDK.
+- **Python, neu:**
+  - Nach Import, `list_cameras()` und einer simulierten Kamera steht keine MVS-Bibliothek in
+    `/proc/self/maps`, auch nicht beim Prozess der simulierten Kamera.
+  - Paketkopie ohne `_mvs`: Import geht, Simulated geht, `list_cameras()` warnt nur.
+  - Der Import ändert `os.environ` nicht.
+  - `uc2_cam_worker_mvs --sdk-path` zeigt ins Paket, auch mit `LD_LIBRARY_PATH=/opt/MVS/lib/64`.
+  - HikRobot mit `separate_process=False` → `ValueError`.
+- **Anpassen:** `conftest.py` (`hik_camera_connected`), `test_hik.py`, `test_init.py`,
+  `test_api_surface.py`, `test_worker.cpp`.
 
 ### 7. Doku
-- [Docs/UC2_cam_py_interface.md](Docs/UC2_cam_py_interface.md):
-  - Zeile 197 zu `start(...)` mit Parametern, Typen und Fehlern ergänzen.
-  - §7.5: Der Punkt „Dropped frames … never from the camera“ wird um den Fall `"wait"` ergänzt,
-    ein neuer Unterpunkt „Full policy“ kommt dazu.
-  - §10-Liste der Ergänzungen (Zeile 664).
-- [Docs/RingBuff_REF.md](Docs/RingBuff_REF.md): Aufwachen in Scheiben bei `sharedMemory`
-  (Zeile 135 und §Config), `BufferConfig` falls dort beschrieben.
-- `CHANGELOG.md` unter `[Unreleased]`:
-  - *Added*: `start(full_policy=…, wait_timeout_ms=…)`.
-  - *Fixed*: Das Wait-Gate eines Shared-Memory-Rings wacht auf, wenn ein Leser in einem anderen
-    Prozess freigibt.
-  - IPC-Protokoll 4.
-  - `VERSION` bleibt 2.2.2, die Version wird beim Release vergeben (nächste Minor: 2.4.0).
-- `.claude/STATUS.md`: neuer oberster Eintrag (Überschrift, Datum, implementiert?, committet?).
-  `.claude/currentPlan.md` wird durch diesen Plan ersetzt, mit dem üblichen Kopfkommentar.
+- `VERSION` bleibt unverändert. CHANGELOG unter `[Unreleased]`, mit Tabelle alt → neu.
+- In STATUS.md festhalten: Das nächste Release wird nach der README-Regel ein MAJOR-Schritt (4.0.0), weil
+  öffentliche Funktionen entfallen. Es kommt zusammen mit den neuen Kameras.
+- Ein alter Worker und das neue Paket melden damit beide 3.0.0. Unterscheiden kann sie nur die
+  Protokollnummer (Schritt 4). Ein Test prüft das mit `fake_worker.cpp`.
+- `Docs/UC2_cam_py_interface.md` (§2 `index`, §7.9, §8, §9), README (Aufbau, Diagramm, Abschnitt
+  „C++ standalone“, Debugging), Kommentar in `.vscode/launch.json` und `pyproject.toml`.
+- `Todos.md`: SDK-Punkt abhaken; den Abschnitt „Framegrabber und captureApp“ entfernen, der Code ist weg.
+- `openPoints.md`:
+  - Erledigt: „MVS-SDK im Hauptprozess“, „`CaptureApp`: `getchar()`-Thread“.
+  - Anpassen: Daheng (neues Muster, neue Vorlage), „Debug C++“, „Randfälle von `separate_process=False`“,
+    „Hardware-Prüfungen“, „Veraltete Doku-Stellen“.
+- STATUS.md: neuer Eintrag oben, §1 Schichtung, §3 Fallstricke (Umgebung des MVS-Installers), §4.
 
-## Kritische Dateien
-`core/include/CameraBase.h`, `core/src/CameraBase.cpp`, `core/src/UC2_RingBuff.cpp`,
-`core/include/CamIpc.h`, `core/src/RemoteCamera.cpp`, `core/src/CamWorker.cpp`,
-`bindings/hik_py.cpp`, `python/uc2_cam_py/_hik.pyi`, `python/uc2_cam_py/camera.py`,
-`python/uc2_cam_py/data.py`, Tests in `core/tests/` und `tests/`, Doku wie oben.
+## Bewusst nicht in diesem Plan
+- Daheng selbst (eigener Plan danach).
+- Suche für V4L2 und Simulated im Worker: Beide haben kein SDK.
+- Umbenennen des Namensraums `hik` und weitere ungenutzte Getter in `MvsCamera`.
+
+## Kosten und Risiken
+- **Suche:** HikRobot-Suche heute 101 ms im Hauptprozess. Im Worker rechne ich mit rund 130 ms (so lange
+  dauert heute der vergebliche Versuch, im Worker eine HikRobot-Kamera zu öffnen).
+- **Hängt die Suche,** endet sie nach 30 s mit einer Warnung. Heute blockiert sie unbegrenzt.
+- **Keine HikRobot-Kamera zur Hand:** Öffnen, Aufnahme und Suche bei bereits geöffneter Kamera bleiben
+  ungeprüft, bis eine angeschlossen ist. Das muss vor dem nächsten Release nachgeholt sein.
 
 ## Verifikation
-1. `uv run c_tests`: alle CTest-Fälle, darunter der neue Shm-Fall und die Worker-Fälle.
-2. `cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan -R "shm|ringbuffer|worker"`,
-   weil die Schleife im Gate nebenläufig ist.
-3. `uv run py_tests`: alle Python-Tests, darunter die neuen in `test_session.py` für beide
-   Prozessmodelle.
-4. Beide Konfigurationswege bauen (§4 STATUS): Preset `debug` und der zweite Weg.
-5. Von Hand: `uv run main` mit dem Sim, `start(full_policy="wait")` mit `store_image_data`.
-   Im Log steht der Modus, `stream_stats()` zeigt 0 Verluste.
+1. `uv sync`, dann `readelf -d` auf `_hik*.so` und `uc2_cam_worker`: kein `libMvCameraControl`; nur
+   `uc2_cam_worker_mvs` hat sie.
+2. `uv run all_tests` und `uv run py_versions`.
+3. Beide Konfigurationswege: `build/core` und `build/core-nomvs` (`-DHIK_MVS=OFF`).
+4. `ctest --preset asan`, `ctest --preset tsan -R "worker|shm|ring|camera"`.
+5. `uvx ruff check python tests tools Examples`; keine Compiler-Warnungen.
+6. `uv run main`: Webcam und simulierte Kamera öffnen.
+7. Wheel bauen: beide Worker enthalten und ausführbar.
+8. **Mit HikRobot-Kamera (Nutzer):** `uv run py_tests -m hardware`, `uv run main`, `list_cameras()` während
+   die Kamera aufnimmt.

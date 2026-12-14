@@ -1,41 +1,31 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-12-14 · Branch `main` · HEAD `0c5db71` (Version 2.6.0, Tag `v2.6.0`).
-Uncommittet sind die zwei obersten Einträge. Die Dateien unter `.claude/` stehen in
-`.gitignore`, daher `git add -f`.
-Tags: `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
-`v2.2.2` (`390c860`), `v2.4.0` (`9e46661`), `v2.5.0` (`e9e8f4f`),
-`v2.6.0` (`0c5db71`).
+**Stand:** 2026-12-14 · Branch `main` · HEAD `5394ceb` (Version 3.0.0, Tag `v3.0.0`, gepusht).
+Uncommittet sind die beiden obersten Einträge (MVS-SDK im Kamera-Prozess, Doku unter `.claude/`).
+**Git und `.claude/`:** Das Verzeichnis steht in `.gitignore`. `STATUS.md`, `CLAUDE.md`,
+`currentPlan.md`, `FableEval.md` und `settings.json` sind trotzdem versioniert; für sie reicht
+`git add -u`. `openPoints.md` ist **nicht** in Git und braucht einmal `git add -f`.
+**Tags:** `v2.1.1` (`280ad7b`), `v2.1.2` (`367fe95`), `v2.2.0` (`2785fbc`), `v2.2.1` (`e303108`),
+`v2.2.2` (`390c860`), `v2.4.0` (`9e46661`), `v2.5.0` (`e9e8f4f`), `v2.6.0` (`0c5db71`),
+`v3.0.0` (`5394ceb`).
 **`v2.3.0` ist verworfen** und auf GitHub gelöscht. Die Nummer 2.3.0 wird nicht wieder vergeben.
-**Vor dem nächsten Release zu entscheiden:** Der neue Standard `wait` ist nach der README-Regel ein
-MAJOR-Schritt (3.0.0). Im CHANGELOG steht er unter `[Unreleased]`, `VERSION` ist noch 2.6.0.
-**Nächster Schritt:** B2 des V4L2-Plans, die Regler-API, mit IPC-Protokoll 6 und Version 2.7.0.
-Der Plan steht in openPoints.md („V4L2-Vendor …, Teil B2“) und wartet auf die ausdrückliche
-Freigabe.
+
+**Als Nächstes:** neue Kameras einbinden, zuerst Daheng (Galaxy-SDK). Einen Plan gibt es noch nicht.
+Befund, Muster und offene Fragen: openPoints.md, „Neuer Vendor: Daheng“.
+**Nächstes Release:** Die Version bleibt 3.0.0, bis die anderen Kameras dabei sind (Entscheidung des
+Nutzers, 2026-12-14). Weil öffentliche Funktionen entfallen sind, wird es nach der README-Regel ein
+MAJOR-Schritt (4.0.0). Die Änderungen stehen im CHANGELOG unter `[Unreleased]`.
+**Vor dem Release an einer HikRobot-Kamera prüfen:** openPoints.md, „HikRobot im eigenen Programm“.
+**Wartet auf Freigabe:** die V4L2-Regler-API (B2), openPoints.md „V4L2-Vendor …, Teil B2“. Sie ist
+für Daheng keine Voraussetzung.
 **Alle offenen Punkte** stehen mit Datum und Dringlichkeit in [openPoints.md](openPoints.md).
-**Letzte Arbeitsschritte:** `full_policy="wait"` ist der Standard, der Bild-Callback hält keine Slots
-mehr fest, HikRobot loggt verworfene Bilder (noch ohne neue Version). Davor B2-Plan nach openPoints.md
-übernommen (nur Doku). Davor Sensortemperatur und Kühlung (`temperature_c`,
-`temperature_setpoint_c`, simulierter TEC, HikRobot nur Messwert), IPC-Protokoll 5, Version 2.6.0.
-Davor Vendor „V4L2“ (USB-Webcams, B1) mit YUV in `to_rgba`, Version 2.5.0. Davor Release 2.4.0. Davor `Camera.start(full_policy="overwrite"|"wait", wait_timeout_ms=1000)`
-durch alle Schichten, dazu das Wait-Gate eines Shared-Memory-Rings, das jetzt auch über
-Prozessgrenzen aufwacht (IPC-Protokoll 4). Davor zerrissene Datensätze mit `kFlagTorn` markiert, das Verlust-Log
-zusammengefasst, ARM-Checkliste §11 zum langen SD-Lauf. Davor ARM-Checkliste §5/§9 (udev-Regel,
-usbfs dauerhaft) und `c_tests` mit `--fresh` bei verschwundenem cmake. Davor ARM-Checkliste §2 um `python3-dev` ergänzt (Trixie). Davor
-`MeasureSaveTime.py` → `CharacterizePerformance.py` mit `to_rgba`-Messung. Davor offene Punkte nach `openPoints.md` verschoben. Davor `ImgData.to_rgba()`
-mit SIMD-Kernels (SSE4.1/NEON) umgesetzt. Davor
-USB-Kamera an `/dev/video5` untersucht, `Examples/v4l2_raw_frames.py` geschrieben und den
-V4L2-Vendor geplant. Davor 2.2.2 mit Python 3.12–3.15 und
-`uv run py_versions`, 2.3.0 verworfen. Davor Version 2.3.0 für Python 3.13. Davor Python 3.12 → 3.13, dazu die
-Altlasten vom Verschieben des Messskripts nach `Examples/`. Davor 2.2.1: `start(write_stats=True)`, Schreibstatistik in der
-Sidecar, Messskript. Davor 2.2.0: `wait_for_image()` und `set_image_callback()`, dazu die zwei
-Wartefehler behoben. Davor die Bewertung des Pakets in `FableEval.md` (nur Dokument). Davor der
-ARM-Lauf auf dem Pi 5, abgeschlossen mit 2.1.2 (§11.2 Punkt 6). Davor
-`RingBuff_REF.md` an Header und Code angeglichen. Davor Version 2.1.2:
-Im Wait-Modus blieb der Producer stehen, wenn sich ein Consumer anmeldete. Davor der Pi-5-Lauf der ARM-Checkliste (Einträge
-2026-11-12) und die Seqlock-Fences für ARM + `Docs/ARM_Checkliste.md`, Version 2.1.1. Davor: 2.1.0 (OME-TIFF-Export), 2.0.0 (`ImgData.data` immer 3D), 1.0.1
-(Build ohne bzw. mit unbrauchbarem MVS-SDK), Versionierung (1.0.0), Flush-Fehler, Rauschen im
-simulierten Bild.
+
+**Versionen zuletzt** (Einzelheiten in den Einträgen unten):
+- 3.0.0: `full_policy="wait"` ist der Standard, der Bild-Callback hält keine Slots mehr fest,
+  HikRobot loggt verworfene Bilder.
+- 2.6.0: Sensortemperatur und Kühlung, IPC-Protokoll 5 (auch in 3.0.0; uncommittet ist 6).
+- 2.5.0: Vendor „V4L2“ (USB-Webcams).
+- 2.4.0: `to_rgba`, Full-Policy aus Python, `kFlagTorn`.
 
 Dieses Dokument ist die einzige Projektdokumentation für Claude-Sessions: §1–§4 sind die
 Dauerinformation (Aufbau, Konventionen, Fallstricke, Buildbefehle), §5–§13 der aktuelle
@@ -43,9 +33,64 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ## Umgesetzte Pläne (neueste zuerst)
 
-### Ringpuffer voll: `wait` ist der Standard, Callback hält keine Slots mehr, Verlustwarnung für HikRobot — 2026-12-14
+### MVS-SDK nur noch im Kamera-Prozess: `uc2_cam_worker_mvs`, `list_devices()` und `CaptureApp` entfernt — Version bleibt 3.0.0 — 2026-12-14
 
-**Implementiert:** ja · **Committet:** ja (`b055b45`)
+**Implementiert:** ja · **Committet:** nein
+
+- **Plan:** [currentPlan.md](currentPlan.md), freigegeben am 2026-12-14.
+- **Entscheidungen des Nutzers:**
+  - HikRobot läuft nur im eigenen Prozess. `separate_process=False` ist dort ein `ValueError`.
+  - `run_connection_test()`, `HikStandAlone` und `CaptureApp` entfallen. Ersatz: `uv run main`.
+  - Nur `list_cameras()` bleibt. `user_name` und `ip` stehen jetzt in `CameraInfo`.
+  - Die Version wird erst mit den anderen Kameras hochgezogen.
+- **Ursache war größer als gedacht:** Auch `uc2_cam_worker` linkte das SDK fest, also lud es sogar der
+  Prozess einer simulierten Kamera.
+- **Lösung:** ein Kamera-Programm je SDK statt `dlopen`.
+  - `hikcam_core` ist frei von SDKs. `hikcam_mvs` (`MvsCamera`, `MvsError`, `HikCamera`) linkt MVS.
+  - `uc2_cam_worker`: Simulated und V4L2. `uc2_cam_worker_mvs`: HikRobot, öffnen und suchen.
+  - Der Vendor kommt als `WorkerVendor` (Funktionszeiger) in `cameraWorkerMain()`.
+- **Suche:** `Op::ListDevices`, IPC-Protokoll 6, statisch `RemoteCamera::listDevices()`. 131 ms im
+  Median, vorher 101 ms im Hauptprozess. Frist 30 s, danach WARNING.
+- **Umgebung:** `_sdk_env.py` ändert `os.environ` nicht mehr. Nur der MVS-Prozess bekommt die Variablen.
+- **Nebenbei behoben:**
+  - Ein Worker mit anderem Protokoll wird sofort abgewiesen, statt nach 30 s mit „did not start“.
+  - Nach dem Schließen schrieb der HikRobot-Prozess `DEBUG: HIK::Finalizing SDK.` auf stderr. Ab jetzt
+    gilt dort die Stufe WARNING. Der Test dazu schlägt ohne die Korrektur fehl.
+- **Geprüft** (x86, Webcam angeschlossen, keine HikRobot-Kamera):
+  - `uv run all_tests`: C++ 200/200 (6 übersprungen), Python 525 bestanden, 49 übersprungen. Übersprungen ist,
+    was eine HikRobot-Kamera braucht, dazu ein Webcam-Test (das Gerät bietet nur eine Bildrate).
+  - `uv run py_versions`: dasselbe Ergebnis unter 3.12, 3.13, 3.14 und 3.15.
+  - `build/core` 193/193, ohne SDK (`HIK_MVS=OFF`) 177/177. ASan 200/200, TSan-Auswahl 68/68.
+  - Wheel: enthält beide Programme, ausführbar. Ein Wheel ohne SDK lässt sich importieren und besteht die
+    Tests `test_hik`, `test_init` und `test_api_surface` (83 bestanden, 12 übersprungen).
+  - `readelf`: Nur `uc2_cam_worker_mvs` braucht `libMvCameraControl.so`.
+  - `uv run main`: simulierte Kamera ja. Die Webcam ließ sich dort **nicht** öffnen; das ist ein älterer
+    Fehler (openPoints.md, „`uv run main` öffnet eine Webcam mit doppelter Seriennummer nicht“).
+- **Offen:** alles, was eine HikRobot-Kamera braucht (openPoints.md, „HikRobot im eigenen Programm“).
+
+### `.claude/`-Doku auf Stand 3.0.0, Daheng als nächster Schritt — 2026-12-14
+
+**Implementiert:** ja (nur Doku) · **Committet:** nein
+
+- **Plan:** im Chat vorgeschlagen und vom Nutzer freigegeben.
+- **STATUS.md:**
+  - Kopf neu. Die lange Kette „Davor …“ ist entfallen; alles daraus steht in den Einträgen.
+  - §1 um V4L2, Daheng und die fehlenden Dateien ergänzt.
+  - §4: Testzahlen; ohne MVS-SDK lässt sich konfigurieren und bauen (seit 1.0.1).
+  - §5: Hinweis, dass der Ring Buffer seit 2026-10-18 angebunden ist.
+  - Neun Einträge standen noch auf „Committet: nein“; jetzt nennen sie ihren Commit.
+- **openPoints.md:**
+  - Neu: „Neuer Vendor: Daheng (Galaxy-SDK)“.
+  - B2: 2.7.0 ist keine mögliche Version mehr.
+  - MVS-SDK im Hauptprozess: die Ursache ergänzt.
+  - Veraltete Doku-Stellen und Testzahlen nachgezogen.
+- **currentPlan.md:** Kopf berichtigt (committet, veröffentlicht).
+- **Nicht geändert:** README, `Docs/`, `Todos.md` und Code. Was dort veraltet ist, steht in
+  openPoints.md („Veraltete Doku-Stellen …“).
+
+### Ringpuffer voll: `wait` ist der Standard, Callback hält keine Slots mehr, Verlustwarnung für HikRobot — Version 3.0.0 — 2026-12-14
+
+**Implementiert:** ja · **Committet:** ja (`b055b45`, Release `5394ceb`, Tag `v3.0.0`, gepusht)
 
 - **Plan:** `~/.claude/plans/dynamic-sauteeing-mist-of-3c1e65c1-c569-4e1e-ba75-82adf374a3c1.md`,
   freigegeben am 2026-12-14.
@@ -88,13 +133,13 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
   - Keine Compiler-Warnungen; `uvx ruff check python tests Examples tools` sauber.
 - **Nicht geprüft:** HikRobot-Hardware. Ob `nFrameNum` bei Verlusten springt, steht in openPoints.md
   („HikRobot: Verlustwarnung …“, Mittel).
-- **Befehle für den Nutzer:** `git add -u`, dazu die neuen Dateien `core/include/FrameGapLog.h`,
+- **Befehle für den Nutzer (erledigt):** `git add -u`, dazu die neuen Dateien `core/include/FrameGapLog.h`,
   `core/src/FrameGapLog.cpp` und `core/tests/test_framegaplog.cpp`. `External/daheng/` gehört nicht
   dazu.
 
 ### B2-Plan (V4L2-Regler-API) nach openPoints.md übernommen — 2026-12-14
 
-**Implementiert:** ja (nur Doku, B2 selbst ist nicht umgesetzt) · **Committet:** nein
+**Implementiert:** ja (nur Doku, B2 selbst ist nicht umgesetzt) · **Committet:** ja (`b055b45`; openPoints.md selbst ist nicht in Git)
 
 - **Plan:** `~/.claude/plans/merry-leaping-wadler-of-6737abd5-0089-4809-8616-7dee8c7cd8c4.md`,
   freigegeben am 2026-12-14.
@@ -167,7 +212,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
   - Spec (Kopf 2.6.0, §1, §3, §4, §7.1, §8, §10, §11), CHANGELOG `[2.6.0]`, README.
   - openPoints.md: B2 → Protokoll 6 / 2.7.0; neu „HikRobot-TEC …“ (Mittel) und
     „Temperatur je Bild …“ (Niedrig).
-- **Befehle für den Nutzer:**
+- **Befehle für den Nutzer (erledigt):**
   - `git add -u` (es gibt keine neuen Dateien), Commit.
   - Dann `git tag -a v2.6.0 -m "uc2_cam_py 2.6.0"` und `git push --follow-tags`.
 
@@ -254,7 +299,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
     `FakeCamera`-Tests). `uvx ruff check` sauber.
   - **Nicht geprüft:** Abziehen im Betrieb (nur mit `FakeCamera`), Pi (ARM §12), andere Formate
     als YUYV.
-- **Befehle für den Nutzer:**
+- **Befehle für den Nutzer (erledigt):**
   - `git add -u` und dann die 8 neuen Dateien (`core/include/V4l2*.h`, `core/src/V4l2*.cpp`,
     `core/tests/test_v4l2*.cpp`, `python/uc2_cam_py/v4l2.py`, `tests/test_v4l2.py`).
   - Commit, dann `git tag -a v2.5.0 -m "uc2_cam_py 2.5.0"`, `git push --follow-tags`.
@@ -281,14 +326,10 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
   - `__version__`, `_hik.__version__` und `uc2_cam_worker --version` melden 2.4.0.
   - `uv run all_tests`: C++ 172/172, Python 404 bestanden, 35 übersprungen (Hardware).
   - `uv run py_versions`: 3.12, 3.13, 3.14 und 3.15 bestanden.
-- **Offen:**
-  - Commit durch den Nutzer.
-  - `git tag -a v2.4.0 -m "uc2_cam_py 2.4.0"`.
-  - `git push --follow-tags`.
 
 ### Full-Policy aus Python: `Camera.start(full_policy=…, wait_timeout_ms=…)` — 2026-12-02
 
-**Implementiert:** ja · **Committet:** nein
+**Implementiert:** ja · **Committet:** ja (`30f9d21`)
 
 - **Anlass:** Die Policy ließ sich nur in C++ über `RingBuffer::Config` setzen.
   `CameraBase::start()` legte fest `Overwrite` an. Python, `BufferConfig` und die IPC kannten
@@ -336,7 +377,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ### Zerrissene Datensätze markieren (`kFlagTorn`), Verlust-Log zusammenfassen, ARM-Checkliste §11 — 2026-11-30
 
-**Implementiert:** ja · **Committet:** nein
+**Implementiert:** ja · **Committet:** ja (`19f241a`)
 
 - **Anlass:** Pi 5, SD-Karte, `CharacterizePerformance.py --images 3000 --no-rgba`:
   - Ab etwa Bild 500 kamen WARN-Zeilen „record may be torn“ für jedes einzelne Bild.
@@ -399,7 +440,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ### ARM-Checkliste §5/§9 nach dem Pi-Lauf, `c_tests` konfiguriert veraltete Bäume neu — 2026-11-29
 
-**Implementiert:** ja · **Committet:** nein
+**Implementiert:** ja · **Committet:** ja (`19f241a`)
 
 - **Anlass** (Pi, Trixie):
   - `uv run c_tests` brach mit `FileNotFoundError` ab. `build/debug` war mit dem `cmake` einer
@@ -435,7 +476,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ### ARM-Checkliste §2: `python3-dev` für das System-Python unter Trixie — 2026-11-29
 
-**Implementiert:** ja · **Committet:** nein
+**Implementiert:** ja · **Committet:** ja (`19f241a`)
 
 - **Anlass:** `uv sync` auf dem Pi (Trixie, Python 3.13 vom System) fand `/usr/include/python3.13`
   nicht (`missing: Development.Module`).
@@ -444,7 +485,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ### `MeasureSaveTime.py` → `CharacterizePerformance.py`: Speichern und `to_rgba` messen, ARM-Checkliste §11 — 2026-11-29
 
-**Implementiert:** ja · **Committet:** nein
+**Implementiert:** ja · **Committet:** ja (`ad5cf47`)
 
 - **Plan:** freigegeben 2026-11-29.
 - **Entscheidungen des Nutzers:**
@@ -482,7 +523,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ### Offene Punkte aus STATUS.md nach `.claude/openPoints.md` verschoben — 2026-11-29
 
-**Implementiert:** ja · **Committet:** nein
+**Implementiert:** ja · **Committet:** ja (`ad5cf47`; openPoints.md selbst ist nicht in Git)
 
 - **Plan:** freigegeben 2026-11-29 (der Plan-Dialog allein reichte der Auto-Mode-Prüfung wieder
   nicht; die getippte Freigabe schon).
@@ -510,7 +551,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ### `ImgData.to_rgba(scale_width)`: RGBA-Anzeigebild in C++ mit SSE4.1- und NEON-Kernels — 2026-11-27
 
-**Implementiert:** ja (NEON nur übersetzt, nicht ausgeführt) · **Committet:** nein
+**Implementiert:** ja (NEON nur übersetzt, nicht ausgeführt) · **Committet:** ja (`c649027`)
 
 - **Plan:** [currentPlan.md](currentPlan.md), freigegeben 2026-11-27.
 - **Entscheidungen des Nutzers:**
@@ -581,7 +622,7 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ### USB-Kamera an /dev/video5: Hilfsskript für Rohbilder (Teil A), Plan für den Vendor „V4L2“ (Teil B) — 2026-11-26
 
-**Implementiert:** Teil A ja, Teil B nein (nur Plan) · **Committet:** nein
+**Implementiert:** Teil A ja, Teil B nein (nur Plan) · **Committet:** ja (`0eeb9b9`)
 
 - **Plan:** `~/.claude/plans/vast-fluttering-crayon.md`, freigegeben 2026-11-26 für Teil A.
   **Teil B setze ich erst nach ausdrücklicher Freigabe um**, gern stufenweise: B1 Kamera,
@@ -1766,27 +1807,32 @@ auf 2.2.1 gesetzt und das Skript nach `Examples/` verschoben). Der Tag `v2.2.1` 
 
 `uc2_cam_py` ist eine herstellerneutrale Python-Kameraschnittstelle (Spezifikation:
 `Docs/UC2_cam_py_interface.md`) auf einem C++-Core: Kameraabstraktion (`CameraBase`, Backends
-HikRobot/MVS und Simulation), shared-memory-fähiger Ring Buffer mit Plattenstreaming, Logging
+HikRobot/MVS, V4L2 für USB-Webcams und Simulation), shared-memory-fähiger Ring Buffer mit Plattenstreaming, Logging
 mit austauschbarer Senke. Python greift über pybind11 kopierfrei auf die Bilder zu.
 
 ```
 core/include, core/src   C++-Core (namespace hik) — die eigentliche Logik; dazu RemoteCamera,
                          CamWorker (Kamera-Prozess) und CamIpc (Protokoll); ImageConvert*
                          (RGBA-Anzeigebild für ImgData.to_rgba, Kernel skalar/SSE4.1/NEON)
-core/worker/             uc2_cam_worker: main() des Kamera-Prozesses (beide Konfigurationswege)
+core/worker/             main() der Kamera-Prozesse, ein Programm je SDK: uc2_cam_worker (ohne SDK),
+                         uc2_cam_worker_mvs (HikRobot, auch Suche); beide Konfigurationswege
 bindings/hik_py.cpp      pybind11-Modul `_hik`
 python/uc2_cam_py/       Python-Paket: camera.py (Camera, create_camera), data.py (ImgData,
-                         ImgMetaData), hikrobot.py/simulated.py, defaults.py,
+                         ImgMetaData), hikrobot.py/v4l2.py/simulated.py (je ein Vendor,
+                         `@register_vendor`), defaults.py, _callback.py (Bild-Callback),
                          _preview.py (Fenster für debug_window), _logging.py (Log-Forwarder),
-                         _process.py (startet den Kamera-Prozess),
+                         _process.py (startet den Kamera-Prozess, SDK_WORKERS), _sdk_env.py (dessen Umgebung),
                          exporter.py (OME-TIFF-Export) + _uc2rb.py (Leser für .uc2rb),
                          _resources.py, _hik.pyi
 core/tests/              Catch2-v3-Tests
 tests/                   pytest-Tests
-Examples/                Programme auf Basis des Core: HikStandalone.cpp (CLI, braucht Kamera),
-                         RingBuffExample.cpp (ohne Kamera); nur Top-Level-Build, HIK_BUILD_EXAMPLES.
-                         Dazu export_recordings.py (Python, Export-Beispiel, --demo ohne Kamera)
-Docs/                    Referenzdokumentation (RingBuff_REF.md, Tooling.md)
+Examples/                Programm auf Basis des Core: RingBuffExample.cpp (ohne Kamera); nur
+                         Top-Level-Build, HIK_BUILD_EXAMPLES.
+                         Dazu in Python: export_recordings.py (Export, --demo ohne Kamera),
+                         newest_image.py, v4l2_raw_frames.py (--list: Formate und Regler),
+                         CharacterizePerformance.py (Speichern und to_rgba messen)
+Docs/                    UC2_cam_py_interface.md (Spezifikation), RingBuff_REF.md, Tooling.md,
+                         ARM_Checkliste.md
 VERSION                  die Versionsnummer (SemVer), einzige Quelle; CHANGELOG.md je Version
 CMakePresets.json        Build-Varianten debug | profile | asan | tsan → build/<preset>
 core/cmake/              HikTooling.cmake: Schalter HIK_SANITIZERS, HIK_PROFILING;
@@ -1795,19 +1841,26 @@ tools/                   analyze.sh (valgrind/perf), Suppressions für Sanitizer
                          devtasks/ (uv run main | py_tests | c_tests | all_tests | fetch_mvs)
 External/hik/            HikRobot-Pakete (Zips) und daraus das SDK in MVS/ — beides nicht in Git,
                          nur README.md; installiert landet die Laufzeit in uc2_cam_py/_mvs/
-.claude/STATUS.md        dieses Dokument
+External/daheng/         Daheng-Pakete (Galaxy-SDK, x86 und ARM64), nicht in Git, noch ungenutzt
+.claude/STATUS.md        dieses Dokument; openPoints.md: alle offenen Punkte
 ```
 
 Schichtung — nicht kurzschließen:
 
 ```
-python/uc2_cam_py (Camera) ─→ bindings/hik_py (_hik) ─┬─→ RemoteCamera ══ Socket ══ uc2_cam_worker ─→ CameraBase …
-   (separate_process=True, Standard)                   │        └─→ RingBuffer::attach (memfd, nur lesen)
-   (separate_process=False)                            └─→ CameraBase ─┬─→ HikCamera ─→ MvsCamera ─→ MVS-SDK
-                                                                       ├─→ SimCamera
-                                                                       └─→ RingBuffer + FileStreamSink
-Examples/HikStandalone.cpp ─→ CaptureApp ─→ MvsCamera   (Diagnose; auch run_connection_test)
+python/uc2_cam_py (Camera) ─→ bindings/hik_py (_hik) ─→ hikcam_core, ohne SDK
+   separate_process=True (Standard):  RemoteCamera ══ Socket ══ Kamera-Prozess
+                                         └─→ RingBuffer::attach (memfd, nur lesen)
+   separate_process=False:            CameraBase direkt, nur V4l2Camera und SimCamera
+
+Kamera-Prozess (cameraWorkerMain) ─→ CameraBase ─→ RingBuffer + FileStreamSink
+   uc2_cam_worker     ─→ hikcam_core ─┬─→ V4l2Camera ─→ V4l2Device ─→ Kernel (/dev/videoN)
+                                      └─→ SimCamera
+   uc2_cam_worker_mvs ─→ hikcam_mvs  ─→ HikCamera ─→ MvsCamera ─→ MVS-SDK
 ```
+
+**Regel:** Ein Kamera-SDK wird nur im Programm seines Herstellers gelinkt, nie in `_hik` oder `hikcam_core`.
+`test_the_application_and_other_vendors_never_load_the_sdk` prüft das an `/proc/<pid>/maps`.
 
 ---
 
@@ -1820,8 +1873,8 @@ Examples/HikStandalone.cpp ─→ CaptureApp ─→ MvsCamera   (Diagnose; auch 
   dieser Code dokumentiert das *Warum*, nicht das *Was*.
 - **Jede Diagnoseausgabe geht über `core/include/hikLog.h`** (`hik::ERR/WARN/INFO/DBG`),
   niemals `printf`/`cout`/`cerr`. Die Senke ist austauschbar (`setLogSink`); Standard ist
-  stderr, im Python-Modul eine Queue, die ein Python-Thread an `logging` weitergibt. Ausnahme ist echte Programmausgabe in `CaptureApp.cpp` und
-  `HikStandalone.cpp` (Frame-Zeilen, Gerätelisten) — die gehört bewusst auf stdout.
+  stderr, im Python-Modul eine Queue, die ein Python-Thread an `logging` weitergibt. Ausnahme ist echte Programmausgabe
+  (`RingBuffExample.cpp`, `--version`/`--sdk-path` der Kamera-Programme); die gehört auf stdout.
 - Alles muss unter `-Wall -Wextra` warnungsfrei übersetzen. Das ist der Normalzustand,
   kein Ziel.
 - Fehler werden als `bool`-Rückgabe mit Out-Parametern gemeldet, nicht über Exceptions.
@@ -1840,12 +1893,13 @@ angegebenen Abschnitt:
 
 | Fallstrick | Details |
 |---|---|
-| **Die Umgebung eines MVS-Installers zieht nach `/opt/MVS`.** `~/.bashrc`/`~/.profile` exportieren `LD_LIBRARY_PATH=/opt/MVS/lib/...`, `MVCAM_*` und `ALLUSERSPROFILE=/opt/MVS/MVFG`. Gegenmittel: `--disable-new-dtags` (DT_RPATH vor `LD_LIBRARY_PATH`) an allem, was `hikcam_core` linkt; `python/uc2_cam_py/_sdk_env.py` setzt die Variablen **vor** dem Import von `_hik` — `ALLUSERSPROFILE` (GenICam-Cache) liest das SDK schon beim Laden der Bibliothek, aus C++ ist es dafür zu spät. Prüfen: `tests/test_hik.py::test_the_sdk_comes_from_the_package_not_from_an_installation`. | oben, Eintrag 2026-10-25 |
+| **Die Umgebung eines MVS-Installers zieht nach `/opt/MVS`.** `~/.bashrc`/`~/.profile` exportieren `LD_LIBRARY_PATH=/opt/MVS/lib/...`, `MVCAM_*` und `ALLUSERSPROFILE=/opt/MVS/MVFG`. Gegenmittel: `--disable-new-dtags` (DT_RPATH vor `LD_LIBRARY_PATH`) an allem, was `hikcam_mvs` linkt; `_process.py` startet `uc2_cam_worker_mvs` mit den Variablen aus `_sdk_env.mvs_environment()`. `ALLUSERSPROFILE` (GenICam-Cache) liest das SDK schon beim Laden der Bibliothek, im laufenden Prozess ist es dafür zu spät. Die Umgebung der Anwendung bleibt unberührt. Prüfen: `uc2_cam_worker_mvs --sdk-path`, auch ohne Kamera; Tests in `tests/test_hik.py`. | oben, Eintrag 2026-10-25 |
 | **ROI/Binning während der Aufnahme starten die Session neu.** Der Ring Buffer friert seine Geometrie ein; `CameraBase` stoppt, ändert, startet neu → neuer Ring, neue `.uc2rb`-Datei. Jeder `start()` legt ohnehin einen neuen Ring an. | §13 |
 | **Catch2 definiert `INFO`/`WARN` als Makros.** In Tests `hikLog.h` vor Catch2 einbinden und `(hik::INFO)(...)` schreiben, sonst zerlegt der Präprozessor Definition bzw. Aufruf. | `core/tests/test_log.cpp` |
 | **Der Payload-Datenwettlauf im Ring Buffer ist Absicht.** Im `FullPolicy::Overwrite` kann ein Consumer Bytes lesen, die der Producer gerade überschreibt; `ReadHandle::stillValid()` ist der Weg, das zu erfahren. TSan, helgrind und drd melden es; für die MT-Tests ist es in `tools/sanitizers/tsan.supp` bzw. `tools/valgrind/hik.supp` gezielt unterdrückt (Docs/Tooling.md §5). `FullPolicy::Wait` vermeidet es ganz. | §11.1 |
 | **Der Speicherblock des Ring Buffers muss zeigerfrei, vtable-frei und POD bleiben** — darauf beruht, dass die Anwendung ihn aus dem Kamera-Prozess abbildet. `static_assert`s in `UC2_RingBuff.cpp` sichern das ab. Jede Layoutänderung erhöht `kLayoutVersion` (heute 2), sonst weist `attach()` sie nicht ab. | §7.1, Docs/RingBuff_REF.md §12 |
-| **Der Kamera-Code läuft standardmäßig in einem anderen Prozess.** Breakpoints in `CameraBase`/`HikCamera`/Ring-Producer/Writer trifft gdb unter `python -m uc2_cam_py` nicht mehr — `separate_process=False` (oder `defaults.SEPARATE_PROCESS = False`) bzw. `gdb -p <process_id>`. Ebenso läuft ein SDK-Absturz dort, nicht in Python. | README „Debugging“ |
+| **Der Kamera-Code läuft standardmäßig in einem anderen Prozess.** Breakpoints in `CameraBase`/`HikCamera`/Ring-Producer/Writer trifft gdb unter `python -m uc2_cam_py` nicht mehr — `gdb -p <process_id>`, bei Simulated und V4L2 auch `separate_process=False` (HikRobot: `ValueError`). Ebenso läuft ein SDK-Absturz dort, nicht in Python. | README „Debugging“ |
+| **Ein alter Worker und ein neues Paket können dieselbe Version melden** (solange `VERSION` zwischen Releases gleich bleibt). Unterscheiden kann sie nur `ipc::kProtocolVersion` (heute 6): bei jeder Änderung an den Nachrichten erhöhen. | `CamIpc.h` |
 | **Jeder fd der Anwendung zum Kamera-Prozess muss CLOEXEC sein** (Socket, memfd, empfangene fds über `MSG_CMSG_CLOEXEC`). Erbt ein zweiter Kamera-Prozess das Socket-Ende des ersten, sieht der erste nie EOF, wenn die Anwendung stirbt. **Kein `PR_SET_PDEATHSIG`:** Es feuert, wenn der *Thread* endet, der gestartet hat — eine Kamera aus einem kurzlebigen Python-Thread würde sterben. Das Ende der Anwendung erkennt der Kamera-Prozess am Socket-EOF. | `RemoteCamera::spawn()`, `CamWorker.h` |
 | **Die SIMD-Kernel von `to_rgba` müssen bitgleich zum skalaren Code bleiben.** Gleiche float-Operationen in gleicher Reihenfolge, Wandlung durch Abschneiden, kein FMA (`-ffp-contract=off` für alle `ImageConvert*.cpp`, kein `vfmaq`); Reste über die Element-Funktionen aus `ImageConvertKernels.h`. `[convert][simd]` prüft es mit `memcmp`. **Kein STL in `ImageConvert_sse41.cpp`/`_neon.cpp`:** nur `-msse4.1` für diese eine Datei; eine dort übersetzte Inline-Funktion aus einem C++-Header könnte der Linker sonst für andere Dateien nehmen. | `core/src/ImageConvertKernels.h` |
 
@@ -1857,12 +1911,13 @@ Kurzbefehle (Entwickler-Paket `tools/devtasks`, nur in der `dev`-Gruppe, nicht i
 
 ```bash
 uv run main                       # Kamera wählen, Live-Bild im Debugfenster (= python -m uc2_cam_py)
-uv run py_tests [pytest-Args]     # 401 Tests, ~40 s (Hardware überspringt sich ohne Kamera)
+uv run py_tests [pytest-Args]     # 574 Tests (Hardware überspringt sich ohne Kamera)
 uv run c_tests [ctest-Args]       # build/debug ggf. konfigurieren, bauen, ctest --preset debug
 uv run all_tests                  # beides; beide laufen immer, Exit-Code ≠ 0 bei einem Fehlschlag
 uv run py_versions [3.N …] [pytest-Args]   # pytest unter 3.12 … 3.15, je eine venv in build/venv-py<v>
 uv run py_tests -m v4l2           # nur die Webcam; Gerät: UC2_V4L2_DEVICE=/dev/v4l/by-id/…, sonst die erste
 build/debug/core/tests/hikcam_core_tests "[v4l2]"   # C++-Tests der V4L2-Schicht (mit Gerät auch [hardware])
+build/debug/core/tests/hikcam_mvs_tests             # C++-Tests mit MVS-SDK (hikcam_core_tests läuft ohne)
 ```
 
 `py_versions` liest die Versionen aus `requires-python` (Form `>=3.A,<3.B`). Je Version:
@@ -1882,15 +1937,16 @@ Es gibt zwei Konfigurationswege, und **beide müssen funktionsfähig bleiben**:
 # Vier Presets, je ein Baum build/<preset>: debug (Standard, mit Python-Modul),
 # profile (-O2 -g + Frame Pointer), asan (ASan+UBSan+LSan), tsan. Details: Docs/Tooling.md.
 cmake --preset debug && cmake --build --preset debug
-ctest --preset debug              # 168 Tests; ebenso --preset asan / tsan / profile
+ctest --preset debug              # 200 Tests; ebenso --preset asan / tsan / profile
 
 # Nur der Core, ohne Python-Modul und ohne Programme — schnellere Iteration auf der C++-Seite.
 # Sanitizer/Profiling hier per -DHIK_SANITIZERS="address;undefined"|thread bzw. -DHIK_PROFILING=ON.
 cmake -S core -B build/core -G Ninja -DHIK_BUILD_TESTS=ON
 cmake --build build/core -j8
-ctest --test-dir build/core       # 164 Tests (ohne [hardware])
+ctest --test-dir build/core       # 193 Tests (ohne [hardware])
 
-# Ohne MVS-SDK (wie ein frischer Checkout): nur Simulated, 149 Tests. HIK_MVS=AUTO|ON|OFF.
+# Ohne MVS-SDK (wie ein frischer Checkout): nur Simulated und V4L2, 177 Tests.
+# HIK_MVS=AUTO|ON|OFF, ebenso HIK_V4L2.
 cmake -S core -B build/core-nomvs -G Ninja -DHIK_BUILD_TESTS=ON -DHIK_MVS=OFF
 
 # Analyse (valgrind, perf/hotspot, callgrind/kcachegrind, c2c): tools/analyze.sh, siehe Docs/Tooling.md.
@@ -1918,17 +1974,18 @@ Einzelne Catch2-Gruppen direkt aus der Testbinary:
 ```
 
 Tags: `[ring]` `[policy]` `[seqlock]` `[vtable]` `[stream]` `[mt]` `[time]` `[camera]`
-`[sim]` `[log]` `[pixel]` `[roi]` `[error]` `[options]` `[window]` `[sdk]` `[hardware]`
+`[sim]` `[log]` `[pixel]` `[roi]` `[error]` `[window]` `[worker]` `[sdk]` `[hardware]`
 `[convert]` (`to_rgba`-Umrechnung) `[simd]` (SIMD-Kernel bitgleich zum skalaren Code).
 
 pytest-Marker: `hardware` (echte Kamera, sonst übersprungen), `display` (Vorschaufenster,
 ohne DISPLAY/WAYLAND_DISPLAY übersprungen). Die Fixture `camera` in `tests/conftest.py` läuft
 parametrisiert für `Simulated` und `HikRobot`.
 
-**Ohne das MVS-SDK lässt sich nicht einmal konfigurieren.** Es liegt im Projekt unter
-`External/hik/MVS` (nicht in Git): HikRobot-Zips nach `External/hik/`, dann `uv run fetch_mvs`
-(siehe `External/hik/README.md`). `/opt/MVS` und `$MVCAM_SDK_PATH` werden **nicht** gelesen;
-nur `-DMVS_ROOT=/pfad` überschreibt bewusst. Fehlt `MvCameraControl.h`, bricht CMake hart ab.
+**Das MVS-SDK ist optional (seit 1.0.1).** Es liegt im Projekt unter `External/hik/MVS` (nicht in
+Git): HikRobot-Zips nach `External/hik/`, dann `uv run fetch_mvs` (siehe `External/hik/README.md`).
+Fehlt es oder passt es nicht, baut CMake mit einer Warnung ohne HikRobot, und `import uc2_cam_py`
+loggt einen ERROR; mit `-DHIK_MVS=ON` bricht CMake stattdessen ab. `/opt/MVS` und
+`$MVCAM_SDK_PATH` werden **nicht** gelesen; nur `-DMVS_ROOT=/pfad` überschreibt bewusst.
 Aktuell MVS 5.1.1 = SDK 4.9.0.3, x86_64 (`lib/64`) und aarch64 (`lib/aarch64`), Auswahl nach
 `CMAKE_SYSTEM_PROCESSOR`.
 
@@ -1946,6 +2003,9 @@ Aktuell MVS 5.1.1 = SDK 4.9.0.3, x86_64 (`lib/64`) und aarch64 (`lib/aarch64`), 
 ---
 
 ## 5. Ring Buffer — Stand der Umsetzung
+
+> Stand 2026-09-17. Seit 2026-10-18 ist der Ring Buffer über `CameraBase` mit den Kameras und mit
+> Python verbunden (§13), `FrameGrabber` ist entfernt. Die Zeilen- und Testzahlen sind von damals.
 
 Der Ring Buffer aus `Todos.md` ist umgesetzt — als eigenständige Komponente, noch **nicht**
 mit `FrameGrabber` verdrahtet und **noch nicht** über pybind11 exponiert (beides war

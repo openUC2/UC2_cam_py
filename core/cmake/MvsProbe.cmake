@@ -6,7 +6,7 @@
 # Header and library being there is not enough: an SDK of another version may
 # lack functions the code uses, or the library may be built for another
 # processor. Two try_compile probes find out at configure time:
-#   1. compile the four sources that use the SDK (exactly what the build will
+#   1. compile the three sources that use the SDK (exactly what the build will
 #      compile, so the probe cannot go stale) as a static library,
 #   2. link a tiny program against libMvCameraControl.
 # The result is cached under a signature of SDK, sources and compiler, so an
@@ -21,8 +21,8 @@ set(_HIK_MVS_PROBE_FILE "${CMAKE_CURRENT_LIST_FILE}")
 
 function(hik_mvs_probe out)
     set(core "${_HIK_MVS_PROBE_CORE}")
-    set(sources src/MvsCamera.cpp src/MvsError.cpp src/CaptureApp.cpp src/HikCamera.cpp)
-    set(headers include/MvsCamera.h include/MvsError.h include/CaptureApp.h include/HikCamera.h
+    set(sources src/MvsCamera.cpp src/MvsError.cpp src/HikCamera.cpp)
+    set(headers include/MvsCamera.h include/MvsError.h include/HikCamera.h
                 include/DeviceSummary.h)
 
     # Signature: which SDK, which code, which compiler - and this check itself.
@@ -52,7 +52,6 @@ function(hik_mvs_probe out)
     try_compile(_hik_mvs_compiles "${bin}/compile"
         SOURCES ${sources}
         CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${core}/include;${MVS_INCLUDE_DIR}"
-        COMPILE_DEFINITIONS -DHIK_HAVE_MVS=1
         CXX_STANDARD 17
         CXX_STANDARD_REQUIRED ON
         OUTPUT_VARIABLE log)

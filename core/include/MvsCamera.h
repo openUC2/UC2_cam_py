@@ -18,15 +18,6 @@ struct DeviceInfo : DeviceSummary
     MV_CC_DEVICE_INFO raw{};     // POD, safe to copy by value
 };
 
-/// Format used when saving a frame to disk.
-enum class SaveFormat
-{
-    Bmp,
-    Jpeg,
-    Png,
-    Tiff
-};
-
 /// Auto-regulation mode for exposure and gain. Values match the MVS SDK enums
 /// (MV_EXPOSURE_AUTO_MODE_* / MV_CAM_GAIN_MODE_*).
 enum class AutoMode
@@ -83,8 +74,7 @@ public:
     MvsCamera();
     ~MvsCamera();
 
-    // move constructors are needed to allow std::vector<MvsCamera> in CaptureApp.
-    // move constructor and move assignment operator are noexcept to allow std::vector<MvsCamera> to be moved without throwing exceptions.
+    // Movable, and noexcept so that std::vector<MvsCamera> moves instead of copying.
     MvsCamera(MvsCamera&&) noexcept;
     MvsCamera& operator=(MvsCamera&&) noexcept;
 
@@ -129,14 +119,6 @@ public:
 
     /// Release a buffer previously obtained from getFrame().
     void freeFrame(MV_FRAME_OUT& frame);
-
-    /// Let the SDK render a grabbed frame into a native window handle
-    /// (an X11 Window passed as void*). No manual pixel conversion needed.
-    bool displayFrame(void* windowHandle, const MV_FRAME_OUT& frame);
-
-    /// Save a grabbed frame to disk. The SDK performs any needed pixel-format
-    /// conversion (e.g. Bayer -> RGB). Returns true on success.
-    bool saveFrame(const MV_FRAME_OUT& frame, const std::string& path, SaveFormat format);
 
     /// Description of the open device (empty while closed).
     const DeviceInfo& info() const { return m_info; }

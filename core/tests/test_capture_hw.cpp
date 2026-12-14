@@ -4,14 +4,22 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "CaptureApp.h"
 #include "HikCamera.h"
 #include "MvsCamera.h"
 
+#include <algorithm>
 #include <chrono>
+#include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace {
+
+std::vector<hik::DeviceInfo> connectedCameras()
+{
+    hik::MvsCamera search;
+    return search.enumerateDevices() > 0 ? search.devices() : std::vector<hik::DeviceInfo>();
+}
 
 bool waitFrames(hik::CameraBase& cam, uint64_t n, int timeoutMs = 5000)
 {
@@ -63,7 +71,7 @@ TEST_CASE("open and grab a frame from the first device", "[hardware]")
 TEST_CASE("HikCamera fills the ring buffer from the first device", "[hardware]")
 {
     REQUIRE(hik::MvsCamera::initSdk());
-    if (hik::listDevices().empty())
+    if (connectedCameras().empty())
     {
         hik::MvsCamera::finalizeSdk();
         SKIP("no HikRobot/MVS camera connected");
@@ -96,7 +104,7 @@ TEST_CASE("HikCamera fills the ring buffer from the first device", "[hardware]")
 TEST_CASE("HikCamera notices the frames the camera drops while an image is held", "[hardware][gaps]")
 {
     REQUIRE(hik::MvsCamera::initSdk());
-    if (hik::listDevices().empty())
+    if (connectedCameras().empty())
     {
         hik::MvsCamera::finalizeSdk();
         SKIP("no HikRobot/MVS camera connected");
@@ -127,7 +135,7 @@ TEST_CASE("HikCamera notices the frames the camera drops while an image is held"
 TEST_CASE("HikCamera opens a camera by serial number", "[hardware]")
 {
     REQUIRE(hik::MvsCamera::initSdk());
-    const auto devices = hik::listDevices();
+    const auto devices = connectedCameras();
     if (devices.empty())
     {
         hik::MvsCamera::finalizeSdk();
@@ -147,7 +155,7 @@ TEST_CASE("HikCamera opens a camera by serial number", "[hardware]")
 TEST_CASE("HikCamera parameters round-trip in interface units", "[hardware]")
 {
     REQUIRE(hik::MvsCamera::initSdk());
-    if (hik::listDevices().empty())
+    if (connectedCameras().empty())
     {
         hik::MvsCamera::finalizeSdk();
         SKIP("no HikRobot/MVS camera connected");

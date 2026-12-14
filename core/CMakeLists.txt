@@ -36,9 +36,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/cmake/HikTooling.cmake")
 #
 # "Fits" means the SDK users compile and the library links against it
 # (cmake/MvsProbe.cmake). Without the SDK there is no HikRobot support: the
-# Python package then offers only the simulated camera and logs an error
-# naming HIK_MVS_MISSING_REASON. HIK_HAVE_MVS (ON/OFF) is the result; the code
-# sees it as HIK_HAVE_MVS=1/0.
+# Python package then offers the other vendors only and logs an error naming
+# HIK_MVS_MISSING_REASON. HIK_HAVE_MVS (ON/OFF) is the result; with it, the
+# targets hikcam_mvs and uc2_cam_worker_mvs exist.
 # ---------------------------------------------------------------------------
 set(HIK_MVS "AUTO" CACHE STRING "HikRobot MVS SDK: AUTO (use it if found and fitting), ON (required) or OFF (without)")
 set_property(CACHE HIK_MVS PROPERTY STRINGS AUTO ON OFF)
@@ -58,7 +58,7 @@ set(HIK_HAVE_MVS OFF)
 set(_mvs_missing "")
 if(_hik_mvs_mode STREQUAL "OFF")
     set(_mvs_missing "HIK_MVS=OFF")
-    message(STATUS "HIK_MVS=OFF: building without HikRobot support (only the simulated camera)")
+    message(STATUS "HIK_MVS=OFF: building without HikRobot support")
 else()
     get_filename_component(MVS_BUNDLE_ROOT "${_hik_external}/MVS" ABSOLUTE)
     if(MVS_ROOT)
@@ -113,7 +113,7 @@ else()
         endif()
         message(WARNING
             "MVS SDK (${_mvs_source}) not usable: ${_mvs_missing}.\n"
-            "Building WITHOUT HikRobot support - only the simulated camera will be available.\n"
+            "Building WITHOUT HikRobot support - the other vendors are not affected.\n"
             ${_mvs_hint} " Then build again (re-install the Python package).")
     else()
         set(HIK_HAVE_MVS ON)
@@ -127,8 +127,8 @@ else()
     endif()
 endif()
 
-# Published for the parent project: the rpath of the build tree and the SDK
-# files the Python package installs next to its extension module. Emptied
+# Published for the parent project: the SDK files the Python package installs
+# next to its extension module, and where they go. Emptied
 # without the SDK, so no path of an earlier configure survives in the cache.
 if(HIK_HAVE_MVS)
     set(HIKCAMTEST_MVS_ROOT     "${MVS_ROOT}"     CACHE INTERNAL "MVS SDK root")
@@ -205,8 +205,14 @@ endif()
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
-# Core library: all camera / capture logic, shared by the CLI and the Python
-# binding. Built position-independent so it can be linked into a shared module.
+# Core library: everything that needs no camera SDK - ring buffer, camera base
+# class, simulated and V4L2 cameras, camera process and its protocol. Shared by
+# the Python binding, the camera processes and the examples; built position-
+# independent so it can be linked into a shared module.
+#
+# No vendor SDK in here, on purpose: whatever links this library (the Python
+# module above all) must load and run without one. Each SDK gets a library and a
+# camera process program of its own, see hikcam_mvs and uc2_cam_worker_mvs.
 # ---------------------------------------------------------------------------
 set(HIK_CAM_CORE_TARGET_NAME "hikcam_core")
 
@@ -253,14 +259,6 @@ if(_hik_convert_defs)
     set_property(SOURCE ${_hik_convert_sources} APPEND PROPERTY COMPILE_DEFINITIONS ${_hik_convert_defs})
 endif()
 
-if(HIK_HAVE_MVS)
-    # Everything that talks to the SDK (MvCameraControl.h).
-    list(APPEND _hik_core_sources
-        src/MvsCamera.cpp
-        src/MvsError.cpp
-        src/CaptureApp.cpp
-        src/HikCamera.cpp)
-endif()
 if(HIK_HAVE_V4L2)
     list(APPEND _hik_core_sources
         src/V4l2Device.cpp
@@ -274,24 +272,11 @@ set_target_properties(${HIK_CAM_CORE_TARGET_NAME} PROPERTIES POSITION_INDEPENDEN
 set_source_files_properties(src/Version.cpp PROPERTIES
     COMPILE_DEFINITIONS "UC2_CAM_VERSION=\"${UC2_CAM_VERSION}\"")
 
-# The include dirs and the MVS import lib are part of the public interface so
-# consumers (CLI, Python module) inherit them, and so is the HIK_HAVE_MVS switch.
 target_include_directories(${HIK_CAM_CORE_TARGET_NAME} PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(${HIK_CAM_CORE_TARGET_NAME} PUBLIC
     Threads::Threads
     ${CMAKE_DL_LIBS})
-if(HIK_HAVE_MVS)
-    target_compile_definitions(${HIK_CAM_CORE_TARGET_NAME} PUBLIC HIK_HAVE_MVS=1)
-    target_include_directories(${HIK_CAM_CORE_TARGET_NAME} PUBLIC "${MVS_INCLUDE_DIR}")
-    target_link_libraries(${HIK_CAM_CORE_TARGET_NAME} PUBLIC "${MVS_CAMERA_CONTROL_LIB}")
-    # Every program linking the core gets DT_RPATH instead of DT_RUNPATH: it is
-    # searched before LD_LIBRARY_PATH, which an MVS installer points at /opt/MVS -
-    # the SDK this project was built against must win.
-    target_link_options(${HIK_CAM_CORE_TARGET_NAME} INTERFACE "LINKER:--disable-new-dtags")
-else()
-    target_compile_definitions(${HIK_CAM_CORE_TARGET_NAME} PUBLIC HIK_HAVE_MVS=0)
-endif()
 if(HIK_HAVE_V4L2)
     target_compile_definitions(${HIK_CAM_CORE_TARGET_NAME} PUBLIC HIK_HAVE_V4L2=1)
 else()
@@ -311,17 +296,49 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 # ---------------------------------------------------------------------------
-# The camera process (one per camera, started by RemoteCamera). Built in both
-# configuration paths, so the C++ tests can start it; the top-level project
-# installs it next to the Python extension module.
+# HikRobot cameras: everything that talks to the MVS SDK (MvCameraControl.h).
+# Only the camera process uc2_cam_worker_mvs and its tests link this library.
+# ---------------------------------------------------------------------------
+if(HIK_HAVE_MVS)
+    add_library(hikcam_mvs STATIC
+        src/MvsCamera.cpp
+        src/MvsError.cpp
+        src/HikCamera.cpp)
+    set_target_properties(hikcam_mvs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(hikcam_mvs PUBLIC "${MVS_INCLUDE_DIR}")
+    target_link_libraries(hikcam_mvs PUBLIC
+        ${HIK_CAM_CORE_TARGET_NAME}
+        "${MVS_CAMERA_CONTROL_LIB}")
+    # Every program linking it gets DT_RPATH instead of DT_RUNPATH: it is
+    # searched before LD_LIBRARY_PATH, which an MVS installer points at /opt/MVS -
+    # the SDK this project was built against must win.
+    target_link_options(hikcam_mvs INTERFACE "LINKER:--disable-new-dtags")
+    if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(hikcam_mvs PRIVATE -Wall -Wextra)
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
+# The camera processes (one per camera, started by RemoteCamera), one program
+# per SDK: uc2_cam_worker serves the cameras without an SDK (Simulated, V4L2),
+# uc2_cam_worker_mvs those of HikRobot. So an SDK that is missing or crashes
+# only affects its own cameras, and no two SDKs ever meet in one process. Built
+# in both configuration paths, so the C++ tests can start them; the top-level
+# project installs them next to the Python extension module.
 # ---------------------------------------------------------------------------
 add_executable(uc2_cam_worker worker/uc2_cam_worker.cpp)
 target_link_libraries(uc2_cam_worker PRIVATE ${HIK_CAM_CORE_TARGET_NAME})
+set(_hik_workers uc2_cam_worker)
 if(HIK_HAVE_MVS)
-    set_target_properties(uc2_cam_worker PROPERTIES BUILD_RPATH "${MVS_LIB_DIR}")
+    add_executable(uc2_cam_worker_mvs worker/uc2_cam_worker_mvs.cpp)
+    target_link_libraries(uc2_cam_worker_mvs PRIVATE hikcam_mvs)
+    set_target_properties(uc2_cam_worker_mvs PROPERTIES BUILD_RPATH "${MVS_LIB_DIR}")
+    list(APPEND _hik_workers uc2_cam_worker_mvs)
 endif()
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_options(uc2_cam_worker PRIVATE -Wall -Wextra)
+    foreach(_worker IN LISTS _hik_workers)
+        target_compile_options(${_worker} PRIVATE -Wall -Wextra)
+    endforeach()
 endif()
 
 # ---------------------------------------------------------------------------
