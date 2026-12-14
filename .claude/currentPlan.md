@@ -1,4 +1,4 @@
-<!-- Stand 2026-12-14: Freigegeben und umgesetzt 2026-12-14, noch nicht committet. Ergebnis: STATUS, oberster Eintrag.
+<!-- Stand 2026-12-14: Freigegeben, umgesetzt und committet (`3a98920`) 2026-12-14. Ergebnis: STATUS, oberster Eintrag.
      Der vorige Inhalt dieser Datei (Plan „Full-Policy aus Python“, umgesetzt) steht in git unter
      Commit 5394ceb. -->
 

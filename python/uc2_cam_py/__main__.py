@@ -70,10 +70,13 @@ def main() -> int:
     if info is None:
         return 0
 
+    # A webcam by its path: one webcam often shows up as two devices (colour and
+    # infrared) with the same serial number.
+    which = {"serial": info.serial} if info.device is None else {"device": info.device}
     try:
         cam = uc2_cam_py.create_camera(
             vendor=info.vendor,
-            serial=info.serial,
+            **which,
             store_image_data=False,
             debug_window=True,
             start_on_init=True,

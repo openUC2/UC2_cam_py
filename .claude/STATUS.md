@@ -1,7 +1,7 @@
 # STATUS — UC2_cam_py
 
-**Stand:** 2026-12-14 · Branch `main` · HEAD `5394ceb` (Version 3.0.0, Tag `v3.0.0`, gepusht).
-Uncommittet sind die beiden obersten Einträge (MVS-SDK im Kamera-Prozess, Doku unter `.claude/`).
+**Stand:** 2026-12-14 · Branch `main` · HEAD `3a98920` (nach Version 3.0.0, gepusht).
+Uncommittet ist nur der oberste Eintrag (Webcam in `uv run main`, FAQ zum SDK-Pfad).
 **Git und `.claude/`:** Das Verzeichnis steht in `.gitignore`. `STATUS.md`, `CLAUDE.md`,
 `currentPlan.md`, `FableEval.md` und `settings.json` sind trotzdem versioniert; für sie reicht
 `git add -u`. `openPoints.md` ist **nicht** in Git und braucht einmal `git add -f`.
@@ -23,7 +23,7 @@ für Daheng keine Voraussetzung.
 **Versionen zuletzt** (Einzelheiten in den Einträgen unten):
 - 3.0.0: `full_policy="wait"` ist der Standard, der Bild-Callback hält keine Slots mehr fest,
   HikRobot loggt verworfene Bilder.
-- 2.6.0: Sensortemperatur und Kühlung, IPC-Protokoll 5 (auch in 3.0.0; uncommittet ist 6).
+- 2.6.0: Sensortemperatur und Kühlung, IPC-Protokoll 5 (auch in 3.0.0; seit `3a98920` Protokoll 6).
 - 2.5.0: Vendor „V4L2“ (USB-Webcams).
 - 2.4.0: `to_rgba`, Full-Policy aus Python, `kFlagTorn`.
 
@@ -33,9 +33,26 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
 
 ## Umgesetzte Pläne (neueste zuerst)
 
-### MVS-SDK nur noch im Kamera-Prozess: `uc2_cam_worker_mvs`, `list_devices()` und `CaptureApp` entfernt — Version bleibt 3.0.0 — 2026-12-14
+### `uv run main` öffnet Webcams mit doppelter Seriennummer, FAQ zum SDK-Pfad — Version bleibt 3.0.0 — 2026-12-14
 
 **Implementiert:** ja · **Committet:** nein
+
+- **Plan:** im Chat vorgeschlagen und vom Nutzer freigegeben, ohne Versionserhöhung.
+- **Fehler:** Die SunplusIT HD Webcam meldet sich als zwei Geräte (Farbe und Mono8) mit derselben
+  Seriennummer. `__main__.py` gab nur `serial` weiter, also brach das Öffnen mit „not unique“ ab.
+- **Lösung:** Hat `CameraInfo` ein `device` (V4L2), öffnet `main` darüber, sonst über `serial`.
+- **README, FAQ „How do I set the path of the camera SDK?“:**
+  - Der Pfad gilt beim Bauen, nicht zur Laufzeit. Standard ist `External/hik/MVS`. `/opt/MVS` und
+    `MVCAM_SDK_PATH` werden nicht benutzt, auch wenn der MVS-Installer sie setzt.
+  - Dauerhaft umstellen: `config-settings-package` in `~/.config/uv/uv.toml`.
+  - **Fallstrick:** `uv pip install -e . -C cmake.define.MVS_ROOT=…` hält nur bis zum nächsten `uv run`;
+    das baut ohne Hinweis wieder mit dem Standard.
+- **Geprüft:** `uv run all_tests` C++ 200/200, Python 526 bestanden, 49 übersprungen. `uv run main` zeigt beide
+  Geräte der Webcam. Alle Befehle der FAQ liefen in einer Kopie des Projekts, auch das Zurücksetzen.
+
+### MVS-SDK nur noch im Kamera-Prozess: `uc2_cam_worker_mvs`, `list_devices()` und `CaptureApp` entfernt — Version bleibt 3.0.0 — 2026-12-14
+
+**Implementiert:** ja · **Committet:** ja (`3a98920`, gepusht)
 
 - **Plan:** [currentPlan.md](currentPlan.md), freigegeben am 2026-12-14.
 - **Entscheidungen des Nutzers:**
@@ -64,13 +81,13 @@ Arbeitsstand. Vor nicht-trivialer Arbeit §1–§4 und [openPoints.md](openPoint
   - Wheel: enthält beide Programme, ausführbar. Ein Wheel ohne SDK lässt sich importieren und besteht die
     Tests `test_hik`, `test_init` und `test_api_surface` (83 bestanden, 12 übersprungen).
   - `readelf`: Nur `uc2_cam_worker_mvs` braucht `libMvCameraControl.so`.
-  - `uv run main`: simulierte Kamera ja. Die Webcam ließ sich dort **nicht** öffnen; das ist ein älterer
-    Fehler (openPoints.md, „`uv run main` öffnet eine Webcam mit doppelter Seriennummer nicht“).
+  - `uv run main`: simulierte Kamera ja. Die Webcam ließ sich dort nicht öffnen, ein älterer Fehler;
+    behoben im Eintrag darüber.
 - **Offen:** alles, was eine HikRobot-Kamera braucht (openPoints.md, „HikRobot im eigenen Programm“).
 
 ### `.claude/`-Doku auf Stand 3.0.0, Daheng als nächster Schritt — 2026-12-14
 
-**Implementiert:** ja (nur Doku) · **Committet:** nein
+**Implementiert:** ja (nur Doku) · **Committet:** ja (`3a98920`, gepusht)
 
 - **Plan:** im Chat vorgeschlagen und vom Nutzer freigegeben.
 - **STATUS.md:**
@@ -1911,7 +1928,7 @@ Kurzbefehle (Entwickler-Paket `tools/devtasks`, nur in der `dev`-Gruppe, nicht i
 
 ```bash
 uv run main                       # Kamera wählen, Live-Bild im Debugfenster (= python -m uc2_cam_py)
-uv run py_tests [pytest-Args]     # 574 Tests (Hardware überspringt sich ohne Kamera)
+uv run py_tests [pytest-Args]     # 575 Tests (Hardware überspringt sich ohne Kamera)
 uv run c_tests [ctest-Args]       # build/debug ggf. konfigurieren, bauen, ctest --preset debug
 uv run all_tests                  # beides; beide laufen immer, Exit-Code ≠ 0 bei einem Fehlschlag
 uv run py_versions [3.N …] [pytest-Args]   # pytest unter 3.12 … 3.15, je eine venv in build/venv-py<v>

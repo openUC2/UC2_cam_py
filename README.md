@@ -172,25 +172,17 @@ sequenceDiagram
   cached until SDK or code change). The CMake switch `HIK_MVS` decides: `AUTO` (default: use
   the SDK if it is there and fits), `ON` (required: missing or unfit is an error), `OFF`
   (build without it).
+  The SDK is proprietary and therefore not in git. The build uses only the copy in
+  `External/hik/MVS`, not an installation in `/opt/MVS`; how to point it at another SDK is in
+  the [FAQ](#how-do-i-set-the-path-of-the-camera-sdk). The installed Python package carries the
+  runtime libraries in `uc2_cam_py/_mvs/`.
+  Still needed once per machine, with `sudo`: the udev rule / usbfs memory for USB3
+  cameras and the network settings for GigE — HikRobot's scripts for that land in
+  `External/hik/MVS/scripts/`.
 - **USB webcams (V4L2)** need only the kernel header `linux/videodev2.h` (package
   `linux-libc-dev` on Debian/Raspberry Pi OS, `kernel-headers` on Fedora), which a compiler
   setup usually brings. The CMake switch `HIK_V4L2` works like `HIK_MVS`: `AUTO` (default),
   `ON`, `OFF`. The user needs access to `/dev/video*` (group `video`, or the seat's ACL).
-- **Another SDK, e.g. from a package that depends on uc2_cam_py:** `MVS_ROOT` points the build
-  at it instead of `External/hik/MVS`. If it is missing or does not fit, the build still
-  succeeds without HikRobot support, and the import ERROR names the reason:
-
-  ```toml
-  # pyproject.toml of the depending package (uv)
-  [tool.uv]
-  config-settings-package = { uc2-cam-py = { "cmake.define.MVS_ROOT" = "/opt/MVS" } }
-  ```
-  The SDK is proprietary and therefore not in git. CMake uses only this copy (an
-  `/opt/MVS` installation is ignored; `-DMVS_ROOT=/path` overrides it deliberately), and the
-  installed Python package carries the runtime libraries in `uc2_cam_py/_mvs/`.
-  Still needed once per machine, with `sudo`: the udev rule / usbfs memory for USB3
-  cameras and the network settings for GigE — HikRobot's scripts for that land in
-  `External/hik/MVS/scripts/`.
 - A C++17 compiler, CMake ≥ 3.25, Ninja.
 - For the Python package: [uv](https://docs.astral.sh/uv/) and Python 3.12 to 3.15
   (`requires-python = ">=3.12,<3.16"`, each version tested with `uv run py_versions`).
@@ -587,6 +579,60 @@ selected in the CMake Tools status bar, in the active preset.
 
 
 # FAQ
+
+## How do I set the path of the camera SDK?
+
+Only HikRobot cameras need an SDK (MVS); webcams and the simulated camera need none.
+
+**The path is set when `uc2_cam_py` is built, not when it runs.** The build copies the SDK's
+libraries into the package (`uc2_cam_py/_mvs/`), and the program uses that copy. A new path
+therefore takes effect with the next build.
+
+**The default is `External/hik/MVS` in this project**, which `uv run fetch_mvs` fills (see
+[Requirements](#requirements)). An installation in `/opt/MVS` is **not** used by itself, even if
+`MVCAM_SDK_PATH` or `LD_LIBRARY_PATH` point there: HikRobot's installer sets these variables, and
+`uc2_cam_py` ignores them.
+
+To use another SDK, set the CMake variable `MVS_ROOT` to the directory that contains `include/` and
+`lib/64` (on a Raspberry Pi `lib/aarch64`), e.g. `/opt/MVS`. Where to set it depends on what you build:
+
+- **The Python package in this project** (`uv run`, `uv sync`): in the file `~/.config/uv/uv.toml`
+  (create it if needed). It applies to this computer only and is not in git:
+
+  ```toml
+  config-settings-package = { uc2-cam-py = { "cmake.define.MVS_ROOT" = "/opt/MVS" } }
+  ```
+
+  The next `uv run` or `uv sync` notices the change and builds again. Delete the line to go back to
+  the default. (`uv pip install -e . -C cmake.define.MVS_ROOT=/opt/MVS` does not last: the next
+  `uv run` builds again with the default.)
+
+- **Your own project that depends on `uc2_cam_py`:** in its `pyproject.toml`:
+
+  ```toml
+  [tool.uv]
+  config-settings-package = { uc2-cam-py = { "cmake.define.MVS_ROOT" = "/opt/MVS" } }
+  ```
+
+- **The C++ code and its tests** (`uv run c_tests`, CMake presets): once per build tree, which
+  remembers it:
+
+  ```bash
+  cmake --preset debug -DMVS_ROOT=/opt/MVS
+  cmake --preset debug -UMVS_ROOT            # back to the default
+  ```
+
+**Which SDK was used?** The build trees know it (`uc2_cam_worker_mvs --sdk-path` always names the
+copy in the package):
+
+```bash
+grep HIKCAMTEST_MVS_ROOT build/*/CMakeCache.txt
+```
+
+**If the path is wrong**, or the SDK does not fit, the build still succeeds, but without HikRobot
+support. `import uc2_cam_py` then logs an ERROR that names the reason, e.g.
+`/opt/MVS/include/MvCameraControl.h is missing`. With `HIK_MVS=ON`, set the same way as `MVS_ROOT`,
+the build fails instead.
 
 ## What's the info in "lost_packets"?
 

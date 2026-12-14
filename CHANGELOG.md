@@ -51,6 +51,9 @@ in your program.
   once, with the advice to reinstall. Before, `create_camera` waited 30 s and then said "did not
   start".
 - Closing a HikRobot camera no longer prints `DEBUG: HIK::Finalizing SDK.` to stderr.
+- `uv run main` (`python -m uc2_cam_py`) opens webcams that show up as several devices with the same
+  serial number, e.g. colour and infrared. It now opens a webcam by its device path; before, it
+  stopped with "serial number ... is not unique".
 
 ## [3.0.0] - 2026-12-14
 

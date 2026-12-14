@@ -56,3 +56,23 @@ def test_opens_the_chosen_camera_live_and_stops_on_enter(answers, capsys, monkey
     assert kwargs["debug_window"] is True and kwargs["start_on_init"] is True
     assert cam._closed                        # closed on the way out
     assert "Please enter a number from 0 to" in capsys.readouterr().out
+
+
+def test_opens_a_webcam_by_its_device_because_serial_numbers_repeat(answers, monkeypatch) -> None:
+    """One webcam often shows up as two devices (colour and infrared) with the same serial number."""
+    paths = ["/dev/v4l/by-id/usb-Webcam-index0", "/dev/v4l/by-path/usb-Webcam-index0"]
+    found = [uc2_cam_py.CameraInfo(vendor="V4L2", model="Webcam", serial="01.00.00", connection_type="USB2",
+                                   device=path) for path in paths]
+    opened = []
+    create = uc2_cam_py.create_camera
+
+    def fake_create(**kwargs):
+        opened.append(kwargs)
+        return create(vendor="Simulated", store_image_data=False)
+
+    monkeypatch.setattr(uc2_cam_py, "list_cameras", lambda: found)
+    monkeypatch.setattr(uc2_cam_py, "create_camera", fake_create)
+    answers += ["1", ""]
+    assert cli.main() == 0
+    assert opened[0]["vendor"] == "V4L2" and opened[0]["device"] == paths[1]
+    assert opened[0].get("serial") is None    # would be ambiguous
