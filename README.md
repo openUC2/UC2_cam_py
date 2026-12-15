@@ -854,8 +854,8 @@ The requested rate can't exceed what **exposure time + sensor readout + ROI + in
 | "USB Camera3" (`0bda:5858`), YUYV 1920 × 1080 at 60 images/s | USB3 | `"V4L2"` | PC |
 | SunplusIT "HD Webcam" (`04f2:b71a`, built into a laptop), colour and infrared | USB2 | `"V4L2"` | PC |
 
-(1) Last tested in November 2026 with the versions 2.1 and 2.2, not since the MVS SDK runs in a
-program of its own.
+(1) The Raspberry Pi last in November 2026 with the versions 2.1 and 2.2, not since the MVS SDK runs
+in a program of its own.
 
 | Computer | System |
 |---|---|

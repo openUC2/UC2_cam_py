@@ -607,6 +607,9 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   from their datasheet.
 - **Device list.** `uc2_cam_py.list_cameras()` lists the connected cameras, e.g. to find serial
   numbers; for HikRobot `CameraInfo` also has the `user_name` and, with GigE, the `ip`.
+- **Unplugged.** The SDK reports the broken connection at once; the acquisition ends as with an
+  unplugged webcam (below). Plugged in again, the camera can be opened with a new
+  `create_camera()`. Tried with a USB3 camera, not with GigE.
 
 ### Daheng (`DahengCamera`, Galaxy SDK) - *addition*
 - **Availability.** Needs a build with the Galaxy SDK (`External/daheng/Galaxy`, see the README).
@@ -856,7 +859,8 @@ camera first).
     recording to disk.
 - **Trigger.** Only a placeholder; the camera always runs in free-run mode.
 - **Frames a HikRobot camera drops** (§7.5) are read from the frame number of the SDK
-  (`nFrameNum`). That it jumps by the dropped frames is not yet confirmed on a camera.
+  (`nFrameNum`). Confirmed with a USB3 camera. On GigE the number is 16 bits wide: frames dropped
+  just when it wraps from 65535 to 0 are not counted.
 - **Exposure timestamp.** The camera's device timestamp (start of exposure) is not recorded
   yet; `time_before_ns` is the arrival at the host. A V4L2 driver has such a timestamp too; it
   would need a field in the frame header.
@@ -864,9 +868,8 @@ camera first).
   have no camera reference; with several cameras they go to the most recently created camera's
   logger. (In camera processes each camera's messages reach its own logger.)
 - **CPU affinity.** The camera processes are not bound to cores yet; the kernel distributes them.
-- **A camera that stops delivering.** A HikRobot device that delivers no more images without
-  `stop()` (e.g. a pulled cable) is not detected (an unplugged V4L2 webcam is, §8): `wait_for_image()` runs into its timeout, the image
-  callback is simply not called. Only a lost camera *process* ends a wait at once (§7.9).
+- **Unplugged GigE cameras.** An unplugged camera ends the acquisition at once (§8); for HikRobot
+  and Daheng this is tried with USB3 cameras only, not with GigE.
 - **V4L2.** Compressed formats (MJPG, H264) are not offered: the buffer's slots have a fixed
   size. No ROI, binning, trigger or gain in dB. A camera regulating its exposure delivers black or
   white images for about a second after the start. The YUV conversion of `to_rgba` has no SIMD
@@ -885,5 +888,4 @@ camera first).
   - `SensorWidth`/`SensorHeight`,
   - the pixel-format switch,
   - serial selection,
-  - the frame number `nFrameNum` as the sign of dropped frames,
   - `DeviceTemperature` and its selector entry `Sensor`.

@@ -100,7 +100,13 @@ HikCamera::HikCamera(Opened&& o)
                  o.camera->info().transport, o.index)
     , m_cam(std::move(o.camera))
 {
-    ensureStorablePixelFormat();
+    const int ret = MV_CC_RegisterExceptionCallBack(m_cam->handle(), &HikCamera::onException, this);
+    if (ret != MV_OK)
+    {
+        WARN("MV_CC_RegisterExceptionCallBack failed, an unplugged camera will not be noticed: "
+             + mvsErrorLabel(ret));
+    }
+    ensureStorablePixelFormat();   // if it throws, ~MvsCamera closes the camera
     // Binning, ROI and trigger nodes turn read-only while grabbing; their
     // capability is therefore taken now and refreshed whenever stopped.
     m_canBinning = m_cam->isWritable("BinningHorizontal");
@@ -536,7 +542,55 @@ void HikCamera::onImage(MV_FRAME_OUT* frame, void* user, bool /*autoFree*/)
     self->deliverFrame(frame->pBufAddr, n);
 }
 
+void HikCamera::onException(unsigned int type, void* user)
+{
+    if (user == nullptr)
+    {
+        return;
+    }
+    if (type == MV_EXCEPTION_DEV_DISCONNECT)
+    {
+        static_cast<HikCamera*>(user)->onOffline();
+        return;
+    }
+    std::ostringstream os;
+    os << "HikCamera: the SDK reports exception 0x" << std::hex << type;
+    WARN(os.str());
+}
+
+void HikCamera::onOffline()
+{
+    // The lock makes doStopStream() wait for this call, as reportDeviceLost() needs.
+    std::lock_guard<std::mutex> lk(m_streamMtx);
+    m_offline = true;
+    if (m_streaming)
+    {
+        m_streaming = false;
+        reportDeviceLost("the connection broke (unplugged, or without power)");
+    }
+}
+
 bool HikCamera::doStartStream()
+{
+    {
+        std::lock_guard<std::mutex> lk(m_streamMtx);
+        if (m_offline)
+        {
+            ERR("HikCamera: the connection to the camera broke; close it and open it again");
+            return false;
+        }
+        m_streaming = true;
+    }
+    if (!startGrabbing())
+    {
+        std::lock_guard<std::mutex> lk(m_streamMtx);
+        m_streaming = false;
+        return false;
+    }
+    return true;
+}
+
+bool HikCamera::startGrabbing()
 {
     m_gaps.reset();
     void* h = m_cam->handle();
@@ -570,17 +624,25 @@ bool HikCamera::doStartStream()
 
 void HikCamera::doStopStream()
 {
+    {
+        std::lock_guard<std::mutex> lk(m_streamMtx);
+        m_streaming = false;
+    }
     if (!m_cam->isOpen())
     {
         return;
     }
-    m_cam->stopGrabbing();
+    m_cam->stopGrabbing();   // not under the lock: it waits for the SDK's threads
     MV_CC_RegisterImageCallBackEx2(m_cam->handle(), nullptr, nullptr, true);
     m_gaps.logSummary();
 }
 
 void HikCamera::doClose()
 {
+    if (m_cam->isOpen())
+    {
+        MV_CC_RegisterExceptionCallBack(m_cam->handle(), nullptr, nullptr);
+    }
     m_cam->close();
 }
 

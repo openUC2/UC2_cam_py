@@ -134,33 +134,6 @@ FableEval.md §4, Befund 1
 - **Auswertung der Polarisation** (Grad und Winkel) macht das Paket nicht; ein Beispiel steht in der
   README.
 
-### HikRobot im eigenen Programm `uc2_cam_worker_mvs`: an einer Kamera prüfen (vor dem nächsten Release)
-
-**Aufgenommen:** 2026-12-14 · **Dringlichkeit:** Mittel · **Quelle:** STATUS-Eintrag „MVS-SDK nur noch
-im Kamera-Prozess“
-
-Beim Umbau war keine HikRobot-Kamera da. Öffnen, Aufnehmen und die Suche sind nur ohne Kamera
-geprüft (leere Liste, „keine Kamera gefunden“). Zu tun:
-
-- `uv run c_tests -R "HikCamera|first device"` und `uv run py_tests -m hardware`.
-- `uv run main`: Die Kamera steht mit Seriennummer in der Liste und zeigt ein Bild.
-- `uc2_cam_py.list_cameras()`, während die Kamera in derselben Anwendung aufnimmt. Die Suche läuft
-  jetzt in einem zweiten Prozess. Steht die geöffnete Kamera trotzdem in der Liste, und läuft die
-  Aufnahme ungestört weiter?
-
-### HikRobot: Verlustwarnung an einer echten Kamera bestätigen
-
-**Aufgenommen:** 2026-12-14 · **Dringlichkeit:** Mittel · **Quelle:** STATUS-Eintrag
-„Ringpuffer voll: `wait` ist der Standard“
-
-- `HikCamera` erkennt verworfene Bilder an Lücken in `stFrameInfo.nFrameNum` (`FrameGapLog`). Ob die
-  Nummer bei Verlusten wirklich springt, ist ohne Kamera nicht geprüft. Seit `wait` Standard ist, ist
-  das der einzige Hinweis auf solche Verluste.
-- **Zu tun, sobald eine Kamera da ist:** `uv run c_tests -R "HikCamera notices"`. Der Test hält ein
-  Bild 2 s lang fest und erwartet `framesLostAtDevice() > 0`.
-- Bleibt der Zähler 0: `nFrameCounter` oder die Statistik von `MV_CC_GetAllMatchInfo` versuchen.
-- GigE: Ein 16-Bit-Zähler läuft nach 65535 über. Das zählt als „keine Lücke“.
-
 ### HikRobot-TEC: Knotennamen an einem gekühlten Modell bestätigen
 
 **Aufgenommen:** 2026-12-04 · **Dringlichkeit:** Mittel · **Quelle:** STATUS-Eintrag
@@ -464,6 +437,8 @@ Einträge „HikRobot-SDK im Projekt“ (2026-10-25) und „Jede Kamera in einem
 - **Belegt:**
   - `uv run all_tests` mit den Hardware-Tests an der MV-CA023-10UM (x86, USB3, SDK 4.9,
     Kamera-Prozess) am 2026-11-13 und 2026-11-14.
+  - Dasselbe am 2026-12-15 mit `uc2_cam_worker_mvs` (MVS 5.1.1, SDK 4.9.0.3), dazu Abziehen im Betrieb,
+    Verlustwarnung (`nFrameNum`) und `list_cameras()` während einer Aufnahme.
   - Auf dem Pi 5 laut ARM-Checkliste §9.
 - **Offen:**
   - Eine GigE-Kamera.

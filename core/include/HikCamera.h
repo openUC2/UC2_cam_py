@@ -2,6 +2,7 @@
 #define UC2HIK_HIKCAMERA_H
 
 #include <memory>
+#include <mutex>
 
 #include "CameraBase.h"
 #include "FrameGapLog.h"
@@ -16,6 +17,9 @@ namespace hik {
 /// unpacked equivalent). Frames arrive through the SDK image callback
 /// (bAutoFree = true): the callback copies them into the ring and the SDK gets
 /// its buffer back immediately.
+///
+/// A camera whose connection breaks (e.g. it is unplugged) ends the acquisition
+/// (reportDeviceLost()): the SDK tells through its exception callback.
 ///
 /// Firmware units: ExposureTime in us (converted to ms here), Gain in dB,
 /// AcquisitionFrameRate in fps. ROI nodes count BINNED pixels; the interface
@@ -92,15 +96,23 @@ private:
     explicit HikCamera(Opened&& opened);
 
     static void __stdcall onImage(MV_FRAME_OUT* frame, void* user, bool autoFree);
+    static void __stdcall onException(unsigned int type, void* user);
+    void onOffline();
+    bool startGrabbing();   ///< the SDK's part of doStartStream()
 
     void ensureStorablePixelFormat();
     bool writeBinning(const char* key, uint32_t factor);
     bool readBinning(const char* key, uint32_t& factor);
 
-    std::unique_ptr<MvsCamera> m_cam;
     bool                       m_canBinning = false;   ///< evaluated while stopped (nodes are RO while grabbing)
     bool                       m_canRoi     = false;
+
+    std::mutex                 m_streamMtx;            ///< guards the two flags below
+    bool                       m_streaming  = false;
+    bool                       m_offline    = false;   ///< the connection broke; only close() helps
     FrameGapLog                m_gaps{ "HikCamera" };
+
+    std::unique_ptr<MvsCamera> m_cam;   ///< last, so destroyed first: its callbacks use the members above
 };
 
 } // namespace hik

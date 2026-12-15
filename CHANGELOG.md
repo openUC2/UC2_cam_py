@@ -83,7 +83,12 @@ in your program.
 - Closing a HikRobot camera no longer prints `DEBUG: HIK::Finalizing SDK.` to stderr.
 - `uv run main` (`python -m uc2_cam_py`) ends after Ctrl+C or when its window is closed. Before, it
   closed the camera, but then hung until Enter was pressed.
-- `Camera.is_recording` turns `False` as soon as a camera is unplugged (V4L2, Daheng). Before, it stayed
+- **An unplugged HikRobot camera ends the acquisition**, as Daheng cameras and webcams do: an ERROR
+  names the camera, `wait_for_image()` and the image callback return at once, `is_recording` turns
+  `False`, and `uv run main` ends with exit code 1. Before, nothing noticed it: the live window
+  showed the last image until Ctrl+C. Plugged in again, the camera opens with a new
+  `create_camera()`.
+- `Camera.is_recording` turns `False` as soon as a camera is unplugged (V4L2, Daheng, HikRobot). Before, it stayed
   `True` until the next setting was read or written, and until then `start()` did nothing. A loop
   `while cam.is_recording: cam.wait_for_image(...)` never ended and kept a CPU core busy.
 - `uv run main` (`python -m uc2_cam_py`) opens webcams that show up as several devices with the same
