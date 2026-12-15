@@ -42,6 +42,7 @@ static const int64_t Mono10         = 0x01100003;
 static const int64_t Mono10Packed   = 0x010C0004;
 static const int64_t Mono12         = 0x01100005;
 static const int64_t Mono12Packed   = 0x010C0006;
+static const int64_t Mono14         = 0x01100025;
 static const int64_t Mono16         = 0x01100007;
 static const int64_t BayerGR8       = 0x01080008;
 static const int64_t BayerRG8       = 0x01080009;
@@ -77,7 +78,7 @@ struct PixelLayout
 };
 
 /// @return the ring-buffer layout of PFNC pixel format @p pixelFormat.
-///         Mono8/Bayer*8 -> 1 x uint8, Mono10/12/16 and Bayer*10/12/16
+///         Mono8/Bayer*8 -> 1 x uint8, Mono10/12/14/16 and Bayer*10/12/16
 ///         (unpacked, 16-bit containers) -> 1 x uint16, RGB8/BGR8 -> 3 x uint8,
 ///         YUV422_8 (YUYV) and YUV422_8_UYVY -> 2 x uint8, stored raw,
 ///         PolarMono8 -> 4 x uint8, PolarMono10/12 -> 4 x uint16.
@@ -258,6 +259,20 @@ public:
     /// @return false if that is unknown: not settable, cooling off, or not readable.
     virtual bool getTemperatureReached(bool& /*reached*/) { return false; }
 
+    /// What close() does with a cooling that is on: false (default) switches it
+    /// off, so a camera left alone does not cool on and on (condensation, power);
+    /// true leaves it running, e.g. to open the camera again at once at its
+    /// temperature. Only means something where canSetTemperature() is true.
+    bool keepCoolingOnClose() const { return m_keepCooling.load(); }
+    void setKeepCoolingOnClose(bool keep) { m_keepCooling.store(keep); }
+
+    // --- Sensor geometry from the device ------------------------------------
+
+    /// Centre-to-centre distance of the sensor pixels in micrometres, where the
+    /// device or its SDK tells (e.g. ToupTek's model table); false otherwise. The
+    /// Python layer then falls back to its own table of models.
+    virtual bool getPixelPitchUm(double& /*x*/, double& /*y*/) { return false; }
+
     // --- Acquisition ------------------------------------------------------
     /// Buffer settings for the next start().
     void setBufferConfig(const BufferConfig& cfg);
@@ -275,7 +290,9 @@ public:
     bool start();
     /// Stop the device stream and close the session. Frames stay readable.
     void stop();
-    /// stop() and release the device. Readers keep their rings alive.
+    /// stop() and release the device. Readers keep their rings alive. Switches
+    /// a running cooling off first, unless keepCoolingOnClose() or the device
+    /// was lost (reportDeviceLost(): there is nothing to talk to any more).
     void close();
     /// @return true between a successful start() and stop().
     bool isRunning() const { return m_running.load(); }
@@ -382,6 +399,8 @@ private:
     std::atomic<bool>            m_sizeWarned;
     bool                         m_lastRestarted = false;
     bool                         m_closed        = false;
+    std::atomic<bool>            m_keepCooling{ false };
+    std::atomic<bool>            m_lost{ false };   ///< reportDeviceLost() was called
 };
 
 } // namespace hik

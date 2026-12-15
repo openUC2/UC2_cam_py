@@ -27,6 +27,13 @@ HAVE_DAHENG: bool
 #: Why the build has no Galaxy SDK; "" if it has one.
 DAHENG_MISSING_REASON: str
 
+#: True if the package was built with the ToupTek Toupcam SDK, i.e. the camera process
+#: `uc2_cam_worker_touptek` exists.
+HAVE_TOUPTEK: bool
+
+#: Why the build has no Toupcam SDK; "" if it has one.
+TOUPTEK_MISSING_REASON: str
+
 #: Polarizer angle in degrees of the channels of a "PolarMono..." image: (0, 45, 90, 135).
 POLARIZATION_ANGLES_DEG: tuple[int, ...]
 
@@ -219,6 +226,9 @@ class _CameraApi:
     def set_temperature_setpoint_c(self, celsius: float) -> bool: ...
     def disable_cooling(self) -> bool: ...
     def temperature_reached(self) -> bool | None: ...
+    def keep_cooling_on_close(self) -> bool: ...
+    def set_keep_cooling_on_close(self, keep: bool) -> bool: ...
+    def pixel_pitch_um(self) -> tuple[float, float] | None: ...
 
     def set_buffer_config(
         self,

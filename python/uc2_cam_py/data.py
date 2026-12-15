@@ -210,7 +210,7 @@ class _PixelFormat:
 
 
 _FORMAT_RE = re.compile(
-    r"Mono(?P<mono>8|10|12|16)|Bayer(?P<bayer>RG|GR|GB|BG)(?P<bbits>8|10|12|16)|(?P<rgb>RGB|BGR)8"
+    r"Mono(?P<mono>8|10|12|14|16)|Bayer(?P<bayer>RG|GR|GB|BG)(?P<bbits>8|10|12|16)|(?P<rgb>RGB|BGR)8"
     r"|(?P<yuv>YUV422_8(?P<uyvy>_UYVY)?)|PolarMono(?P<polar>8|10|12)"
 )
 

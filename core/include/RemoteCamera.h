@@ -122,6 +122,11 @@ public:
     bool setTemperatureSetpointC(double celsius);
     bool disableCooling();
     bool getTemperatureReached(bool& reached);
+    /// CameraBase::keepCoolingOnClose() of the camera in the camera process.
+    bool keepCoolingOnClose();
+    /// @return false if the camera process did not take it
+    bool setKeepCoolingOnClose(bool keep);
+    bool getPixelPitchUm(double& x, double& y);
 
     void setBufferConfig(const CameraBase::BufferConfig& cfg);
     CameraBase::BufferConfig bufferConfig() const;
@@ -129,8 +134,10 @@ public:
 
     bool start();
     void stop();
-    /// Close the camera, let the camera process end and collect it (killed
-    /// after 2 s if it does not end by itself). Idempotent.
+    /// Close the camera, let the camera process end and collect it. Returns
+    /// once the recording is complete and the process has released the camera,
+    /// which it does within ipc::kReleaseMs, or ends itself; killed if it is
+    /// still there 2 s later. Idempotent.
     void close();
     /// Also false as soon as the camera process ended the acquisition by itself
     /// (device unplugged): read from the shared ring buffer, without a round trip.

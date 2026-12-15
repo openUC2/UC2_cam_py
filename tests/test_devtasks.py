@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 import uc2_devtasks
-from uc2_devtasks import daheng
+from uc2_devtasks import daheng, touptek
 
 
 def test_the_commands_are_registered() -> None:
@@ -21,6 +21,7 @@ def test_the_commands_are_registered() -> None:
         assert scripts[name] == f"uc2_devtasks:{name}"
     assert scripts["fetch_mvs"] == "uc2_devtasks.mvs:main"
     assert scripts["fetch_daheng"] == "uc2_devtasks.daheng:main"
+    assert scripts["fetch_touptek"] == "uc2_devtasks.touptek:main"
 
 
 def test_the_project_root_is_found() -> None:
@@ -157,3 +158,82 @@ def test_fetch_daheng_keeps_the_old_tree_if_a_package_is_unusable(daheng_folder,
 def test_fetch_daheng_takes_no_path_outside_its_folder() -> None:
     for name in ("../../etc/passwd", "Galaxy_camera/inc/../../x.h", "/etc/passwd", "Galaxy_camera/inc/sub/x.h"):
         assert daheng._target(name, "x86_64") is None, name
+
+
+# ------------------------------------------------------------------ fetch_touptek
+
+def _toupcam_package(path: Path, version: str = "60.32549.20260908", prefix: str = "", **extra: bytes) -> None:
+    """A package like ToupTek's: every platform side by side, samples with copies of the header."""
+    header = f"#ifndef __toupcam_h__\n/* Version: {version} */\n".encode() if version else b"// no version"
+    files = {
+        "inc/toupcam.h": header,
+        "linux/x64/libtoupcam.so": b"x64",
+        "linux/arm64/glibc/libtoupcam.so": b"arm64",
+        "linux/arm64/musl/libtoupcam.so": b"musl",
+        "linux/armhf/libtoupcam.so": b"armhf",
+        "linux/udev/99-toupcam.rules": b"rules",
+        "win/x64/toupcam.dll": b"dll",
+        "doc/en.html": b"doc",
+        **extra,
+    }
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("win/samples/demo/inc/toupcam.h", b"/* Version: 99.0.0 */")   # a sample's copy
+        for name, content in files.items():
+            zf.writestr(prefix + name, content)
+
+
+@pytest.fixture
+def touptek_folder(tmp_path, monkeypatch) -> Path:
+    monkeypatch.setattr(touptek, "_root", lambda: tmp_path)
+    folder = tmp_path / "External" / "touptek"
+    folder.mkdir(parents=True)
+    return folder
+
+
+def test_fetch_touptek_extracts_header_libraries_and_udev_rule(touptek_folder, capsys) -> None:
+    _toupcam_package(touptek_folder / "toupcamsdk.zip", "60.32549.20260908")
+    _toupcam_package(touptek_folder / "toupcamsdk.20250101.zip", "57.27000.20250101")
+    assert touptek.main() == 0
+    root = touptek_folder / "Toupcam"
+    files = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
+    assert files == {"inc/toupcam.h", "linux/x64/libtoupcam.so", "linux/arm64/glibc/libtoupcam.so",
+                     "linux/udev/99-toupcam.rules", "VERSION"}
+    assert (root / "VERSION").read_text() == "sdk=60.32549.20260908\n"     # newest by header, not by name
+    assert (root / "linux/x64/libtoupcam.so").read_bytes() == b"x64"
+    assert not (touptek_folder / "Toupcam.partial").exists()
+    assert "x86_64, aarch64" in capsys.readouterr().out
+
+
+def test_fetch_touptek_takes_a_package_packed_again_into_a_folder(touptek_folder) -> None:
+    _toupcam_package(touptek_folder / "toupcamsdk.zip", prefix="toupcamsdk/")
+    assert touptek.main() == 0
+    assert (touptek_folder / "Toupcam/linux/arm64/glibc/libtoupcam.so").read_bytes() == b"arm64"
+
+
+def test_fetch_touptek_keeps_the_old_tree_if_the_package_is_unusable(touptek_folder, capsys) -> None:
+    assert touptek.main() == 1                                            # no package at all
+    assert "no Toupcam SDK package" in capsys.readouterr().out
+    (touptek_folder / "Toupcam").mkdir()
+    (touptek_folder / "Toupcam" / "keep").write_text("")
+    with zipfile.ZipFile(touptek_folder / "toupcamsdk.zip", "w") as zf:
+        zf.writestr("inc/toupcam.h", b"/* Version: 1.2.3 */")
+    assert touptek.main() == 1
+    assert "holds no linux/x64/libtoupcam.so or linux/arm64/glibc/libtoupcam.so" in capsys.readouterr().out
+    _toupcam_package(touptek_folder / "toupcamsdk.zip", version="")
+    assert touptek.main() == 1
+    assert "no version line" in capsys.readouterr().out
+    (touptek_folder / "toupcamsdk.zip").write_bytes(b"not a zip")
+    assert touptek.main() == 1
+    assert "skipping toupcamsdk.zip" in capsys.readouterr().out
+    assert (touptek_folder / "Toupcam" / "keep").exists()
+    assert not (touptek_folder / "Toupcam.partial").exists()
+
+
+def test_fetch_touptek_takes_no_path_outside_its_folder(touptek_folder) -> None:
+    with zipfile.ZipFile(touptek_folder / "toupcamsdk.zip", "w") as zf:
+        zf.writestr("../inc/toupcam.h", b"/* Version: 1.0 */")
+        zf.writestr("/abs/inc/toupcam.h", b"/* Version: 1.0 */")
+        zf.writestr("a/b/inc/toupcam.h", b"/* Version: 1.0 */")
+        zf.writestr("../linux/x64/libtoupcam.so", b"x64")
+    assert touptek.main() == 1
+    assert not any(touptek_folder.parent.rglob("libtoupcam.so"))

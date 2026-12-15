@@ -38,8 +38,8 @@ with uc2_cam_py.create_camera(vendor="HikRobot", connection_type="USB3",
 ## 1. Concepts
 
 - **Vendor-neutral.** `create_camera(vendor=...)` returns a `Camera`. Vendor-specific details
-  (firmware units, node names, model data) live in the vendor classes, e.g. `HikRobotCamera` and
-  `DahengCamera`.
+  (firmware units, node names, model data) live in the vendor classes, e.g. `HikRobotCamera`,
+  `DahengCamera` and `ToupTekCamera`.
 - **Ring buffer.** Images are acquired into a ring buffer of `buffer_size` slots
   (C++ `UC2_RingBuff`). The camera thread copies each image once into a slot; nothing is
   copied on the way out.
@@ -66,8 +66,8 @@ create_camera(vendor=None, connection_type=None, serial=None, index=None, buffer
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"`, `"Daheng"` (*addition*, §8), `"Simulated"` or `"V4L2"` (USB webcam, *addition*, §8), case-insensitive. |
-| `connection_type` | `str \| None` | `None` (any) | `"USB3"` or `"GigE"` (GigE Vision), case-insensitive; `"USB2"` for V4L2 webcams. Restricts the device search. |
+| `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"`, `"Daheng"`, `"ToupTek"` (*additions*, §8), `"Simulated"` or `"V4L2"` (USB webcam, *addition*, §8), case-insensitive. |
+| `connection_type` | `str \| None` | `None` (any) | `"USB3"` or `"GigE"` (GigE Vision), case-insensitive; `"USB2"` for V4L2 webcams and ToupTek cameras on USB 2. Restricts the device search. |
 | `serial` | `str \| None` | `None` | Serial number of the camera to open. |
 | `index` | `int ≥ 0 \| None` | `None` | Index among the cameras of `connection_type` (order of `list_cameras()`). |
 | `buffer_size` | `int ≥ 2 \| None` | `None` → `defaults.BUFFER_SIZE` (16) | Number of images (slots) in the ring buffer. |
@@ -76,7 +76,7 @@ create_camera(vendor=None, connection_type=None, serial=None, index=None, buffer
 | `store_image_data` | `bool` | `True` | Write every image to disk (in `image_file_path`). Can be switched later with the setting of the same name ([§4](#4-settings-readwrite)). |
 | `logger` | logger-like `\| None` | `None` → `logging.getLogger("uc2_cam_py")` | Object with `error`, `warning` (or `warn`), `info`, `debug` methods. |
 | `debug_window` | `bool` | `False` | *Addition.* Show the newest image in a window until `close()` (X11, 8-bit grey view, contrast stretched). The **only** way to open a window. Without X11: ERROR, no exception, the camera works without the window. |
-| `separate_process` | `bool \| None` | `None` → `defaults.SEPARATE_PROCESS` (`True`) | *Addition.* Run the camera in a process of its own (Linux), see [§7.9](#79-camera-process). `False` keeps it in this process, e.g. for a debugger; HikRobot and Daheng cameras refuse that (`ValueError`). |
+| `separate_process` | `bool \| None` | `None` → `defaults.SEPARATE_PROCESS` (`True`) | *Addition.* Run the camera in a process of its own (Linux), see [§7.9](#79-camera-process). `False` keeps it in this process, e.g. for a debugger; HikRobot, Daheng and ToupTek cameras refuse that (`ValueError`). |
 | `**vendor_options` | | | *Addition.* Vendor-specific extras, see [§8](#8-vendors). |
 
 **Camera selection:**
@@ -86,7 +86,8 @@ create_camera(vendor=None, connection_type=None, serial=None, index=None, buffer
 - Both given: `ValueError`.
 
 **Initialisation does not change camera settings.** Exposure, gain, frame rate, binning and ROI
-keep their current values. The camera is put into free-run mode (no trigger).
+keep their current values (a ToupTek camera starts with the default values of its SDK, §8). The
+camera is put into free-run mode (no trigger).
 
 **Logged at INFO on success:**
 - vendor, model, serial, connection type and index,
@@ -132,16 +133,16 @@ keep their current values. The camera is put into free-run mode (no trigger).
 | `range_binning` | `list[int]` | Allowed symmetric binning factors, a subset of `[1, 2, 4]`. `[1]` if binning is not possible. |
 | `range_temperature_setpoint_c` | `(float, float) \| None` | *Addition*, 2.6.0. (min, max) temperature setpoint in °C; unlike the other ranges, **min may be negative**. `None` if not settable. |
 | `pixel_count` | `(int > 0, int > 0)` | Full **unbinned** sensor resolution (x, y). Read from the firmware, otherwise taken from the vendor's model table; if neither knows it, initialisation fails with `RuntimeError`. |
-| `pixel_pitch_um` | `(float > 0, float > 0) \| None` | Centre-to-centre pixel distance (x, y) in µm. `None` if neither the firmware nor the model table provides it. |
+| `pixel_pitch_um` | `(float > 0, float > 0) \| None` | Centre-to-centre pixel distance (x, y) in µm. From the camera's SDK (ToupTek), else from the vendor's model table; `None` if neither provides it. |
 | `pixel_size_um` | `(float > 0, float > 0) \| None` | Photosensitive width per pixel (x, y) in µm. Falls back to `pixel_pitch_um` if unknown. |
-| `connection_type` | `str` | `"USB3"` or `"GigE"` of the opened camera; `"USB2"` for a V4L2 webcam on USB 2. |
-| `vendor` | `str` | `"HikRobot"`, `"Daheng"`, `"Simulated"` or `"V4L2"`. |
+| `connection_type` | `str` | `"USB3"` or `"GigE"` of the opened camera; `"USB2"` for a V4L2 webcam or ToupTek camera on USB 2. |
+| `vendor` | `str` | `"HikRobot"`, `"Daheng"`, `"ToupTek"`, `"Simulated"` or `"V4L2"`. |
 | `serial` | `str` | Serial number of the opened camera. |
 | `index` | `int ≥ 0` | Index of the opened camera among the cameras of its connection type. |
 | `buffer_size` | `int` | Number of slots in the image buffer. |
 | `is_recording` | `bool` | `True` while images are acquired into the buffer (and to disk if enabled), i.e. between `start()` and `stop()`. Turns `False` by itself when the camera is lost (§7.9) or unplugged (§8). |
 | `model` | `str` | *Addition.* Camera model. |
-| `pixel_format` | `str` | *Addition.* E.g. `"Mono8"`, `"Mono12"`, `"BayerRG8"`, `"RGB8"`, `"PolarMono8"`. |
+| `pixel_format` | `str` | *Addition.* E.g. `"Mono8"`, `"Mono12"`, `"Mono14"`, `"BayerRG8"`, `"RGB8"`, `"PolarMono8"`. |
 | `polarization_angles_deg` | `(int, ...) \| None` | *Addition.* Polarizer angle in degrees of each channel of `ImgData.data`: `(0, 45, 90, 135)` for a polarization camera that delivers its four directions as channels (Daheng, §8), `None` for any other image. |
 | `image_size` | `(int, int)` | *Addition.* Current image (width, height) after ROI and binning; with polarization channels half the ROI in each direction. |
 | `recording_file` | `str \| None` | *Addition.* Path of the current or last `.uc2rb` file. |
@@ -163,6 +164,7 @@ even while the firmware's auto mode is active, because writing a value switches 
 | `trigger` | `None` | `None` | Placeholder; the camera always runs in free-run mode. Writing anything else changes nothing. | ERROR |
 | `roi` | `(x, y, width, height) \| None` | `None` | Region of interest in **unbinned sensor pixels**, x, y ≥ 0, width, height > 0. `None` is the complete sensor. | WARNING |
 | `temperature_setpoint_c` | finite `float \| None` | camera's value | *Addition*, 2.6.0. Setpoint of the cooling in °C; writing a value switches the cooling on, writing `None` switches it off. The sensor takes a while to get there: watch `temperature_c` and `is_temperature_reached`. | WARNING |
+| `keep_cooling_on_close` | `bool` (read: `None` without cooling) | `False` | *Addition.* What happens to the cooling when the camera is closed, see below. | WARNING |
 | `store_image_data` | `bool` | from `create_camera` | *Addition.* Write every image to disk (in `image_file_path`), see below. | — (always settable) |
 
 **`store_image_data` while recording** switches without a restart: the acquisition, the buffer,
@@ -171,6 +173,16 @@ the images from the next one on; `False` writes the images up to now, closes the
 how many were saved. When not recording, the value applies from the next `start()`. Switching on
 checks the disk like the initialisation (ERROR + `OSError` if the directory cannot be created or
 holds less than one full buffer; the value then stays `False`). A non-`bool` → `TypeError`.
+
+**`keep_cooling_on_close`.** `False` (the default): `close()` switches the cooling off before it
+releases the camera, so no camera keeps cooling unnoticed. `True`: the cooling is left as it is, e.g.
+to open the camera again soon without waiting for the temperature; what the camera does after that
+is up to its firmware.
+- It belongs to the open camera, not to the device: the next `create_camera()` starts with `False`.
+- It also applies when the application ends or crashes without `close()` (§7.9), but not once the
+  camera is lost (unplugged) or if the camera process itself is killed.
+- Reading returns `None` on a camera without cooling (`can_set_temperature` is `False`). A
+  non-`bool` → `TypeError`.
 
 **Reading** returns the camera's actual value; `None` only if it cannot be read. For example,
 `exposure_time_ms` returns the current value even in auto mode. `frame_rate_per_sec` without a
@@ -273,7 +285,7 @@ All fields of `UC2_SessionHeader`; the same header starts every `.uc2rb` file.
 
 ### 7.2 ROI and binning
 - **Coordinates.** The ROI is always given in unbinned sensor pixels, relative to `pixel_count`.
-  The vendor converts to its firmware coordinates; HikRobot and Daheng count binned pixels.
+  The vendor converts to its firmware coordinates; HikRobot, Daheng and ToupTek count binned pixels.
 - **Restart while recording.** ROI and binning change the image size, and the ring buffer cannot
   change its geometry. A change **while recording** therefore stops the acquisition, applies the
   change and starts again. The new geometry gets a new buffer and a new session (a new `.uc2rb`
@@ -407,6 +419,7 @@ With `separate_process=True` (the default) `create_camera` starts a program of i
 | `uc2_cam_worker` | Simulated, V4L2 | none |
 | `uc2_cam_worker_mvs` | HikRobot (opening and searching) | MVS |
 | `uc2_cam_worker_daheng` | Daheng (opening and searching) | Galaxy |
+| `uc2_cam_worker_touptek` | ToupTek (opening and searching) | Toupcam |
 
 - **Visible.** `process_id` is its pid; in `ps`/`top`/`htop` it is called `uc2cam-<serial>`.
 - **Same version.** The camera process reports its version when it starts. If it differs from
@@ -423,21 +436,27 @@ With `separate_process=True` (the default) `create_camera` starts a program of i
   one ERROR names the reason (exit code or signal). From then on `is_recording` is `False`,
   every setting and `start()` raise `RuntimeError`, `get_last_image()` still returns the last
   images of the session, and `close()` returns at once.
-- **End.** `close()` ends the camera process and collects it (killed after 2 s if needed).
+- **End.** `close()` ends the camera process and collects it. The recording is complete first, then
+  the camera is released: cooling off (§4), device closed, SDK shut down. If the SDK hangs there, e.g.
+  after the camera was unplugged, the process ends itself after 5 s with a WARNING in the log, and
+  `close()` returns. If it already hangs while the acquisition is stopped, the process is killed
+  after the 30 s above.
   If the application dies without `close()`, the camera process notices that its socket has
   closed, closes the camera properly - a recording file is complete - and ends. SIGINT
   (Ctrl+C) is ignored by the camera process; closing is the application's business.
-- **SDK.** Only `uc2_cam_worker_mvs` loads the MVS SDK and only `uc2_cam_worker_daheng` the Galaxy
-  SDK, from the copy in the package (`uc2_cam_py/_mvs`, `uc2_cam_py/_daheng`). The variables an SDK
+- **SDK.** Only `uc2_cam_worker_mvs` loads the MVS SDK, only `uc2_cam_worker_daheng` the Galaxy SDK
+  and only `uc2_cam_worker_touptek` the Toupcam SDK, from the copy in the package (`uc2_cam_py/_mvs`,
+  `uc2_cam_py/_daheng`, `uc2_cam_py/_touptek`). The variables an SDK
   needs are set for its process only; the application's `os.environ` stays as it is. An SDK that
-  crashes, hangs or is missing therefore affects its own vendor only. With `--sdk-path` the two
+  crashes, hangs or is missing therefore affects its own vendor only. With `--sdk-path` these
   programs print the directory of the SDK they loaded.
 - **Search.** `list_cameras()` starts `uc2_cam_worker_mvs` for a moment to search for HikRobot
-  cameras (about 130 ms), and `uc2_cam_worker_daheng` for Daheng cameras (about 330 ms). If one
+  cameras (about 130 ms), `uc2_cam_worker_daheng` for Daheng cameras (about 330 ms) and
+  `uc2_cam_worker_touptek` for ToupTek cameras (about 15 ms). If one
   fails or does not answer within 30 s, that is a WARNING, and the cameras of the other vendors are
   listed all the same.
-- **`separate_process=False`** exists for the simulated camera and V4L2. For HikRobot and Daheng it raises
-  `ValueError`, because it would load the SDK into the application. To debug the camera code,
+- **`separate_process=False`** exists for the simulated camera and V4L2. For HikRobot, Daheng and
+  ToupTek it raises `ValueError`, because it would load the SDK into the application. To debug the camera code,
   attach to the camera process: `gdb -p <camera.process_id>`.
 
 ### 7.10 Waiting for new images and callbacks
@@ -597,7 +616,7 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   | Format | Stored as |
   |---|---|
   | Mono8, Bayer\*8 | `uint8 (H, W, 1)` |
-  | Mono10/12/16, Bayer\*10/12/16 (unpacked) | `uint16 (H, W, 1)`, values not rescaled |
+  | Mono10/12/14/16, Bayer\*10/12/16 (unpacked) | `uint16 (H, W, 1)`, values not rescaled |
   | RGB8/BGR8 | `uint8 (H, W, 3)` |
   | Packed formats (Mono12Packed, Bayer\*Packed) | switched to the unpacked equivalent at initialisation (INFO); `RuntimeError` if the camera has none |
   | YUV422 | switched to RGB8/BGR8 at initialisation (INFO); if the camera offers neither, stored raw as `uint8 (H, W, 2)` (since 2.5.0; before: `RuntimeError`) |
@@ -661,6 +680,40 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   (3.45 µm) and the MER2-1220-32U3M (1.85 µm), both from the data sheets. It is `None` for other
   models.
 
+### ToupTek (`ToupTekCamera`, Toupcam SDK) - *addition*
+Written for the cooled mono camera **MTR3CMOS09000KMA** and **not tried on a camera yet** (§11). What
+is said about this model comes from the model table of the SDK 60.32549.
+- **Availability.** Needs a build with the Toupcam SDK (`External/touptek/Toupcam`, see the README).
+  Without it `vendors()` leaves ToupTek out and `create_camera(vendor="ToupTek")` raises
+  `RuntimeError` with the reason. Importing the package logs that at INFO only.
+- **Always in a process of its own** (`uc2_cam_worker_touptek`, §7.9): `separate_process=False`
+  raises `ValueError`.
+- **Opening.** The SDK tells the serial number only once a camera is open: `list_cameras()` leaves it
+  empty, so open by `index`. `serial` works, too, if `Camera.serial` is known from before.
+- **Images** are the raw ones of the sensor, without white balance, gamma or the like. The correction
+  of defective pixels is on.
+- **Vendor option** `pixel_format`: one of the camera's raw formats; default: the one with the most
+  bits. The MTR3CMOS09000KMA has `"Mono14"` (0 … 16383 in `uint16`) and `"Mono8"`.
+- **Defaults of the SDK.** Every opening starts with the SDK's own values for exposure, gain and so
+  on, not with those of the last use.
+- **Exposure and gain.** The SDK counts µs and percent (100 % = 0 dB). Writing `None` to
+  `exposure_time_ms` switches automatic exposure on; it never changes the gain. Whether it is already
+  on after opening is not known yet, so set the exposure time. There is no automatic gain.
+- **Binning** uses the smaller readouts the sensor has itself, as far as they are a factor of
+  `[1, 2, 4]`: 1 and 2 for the MTR3CMOS09000KMA (2992 × 3000 and 1488 × 1500). Its 3 × 3 readout is
+  not offered.
+- **ROI** in even sensor pixels, at least 8 × 8 pixels of the image.
+- **Frame rate.** `frame_rate_per_sec` reads the rate the SDK measures while images are acquired, else
+  `None`. It can only be set on models
+  with a precise frame rate control; the MTR3CMOS09000KMA has none, so `can_set_frame_rate` is
+  `False`.
+- **Cooling** (models with a TEC that can be switched): `can_set_temperature` is `True`,
+  `range_temperature_setpoint_c` comes from the camera, `is_temperature_reached` is `True` within
+  0.5 °C. `keep_cooling_on_close` decides about the cooling at the end (§4). `uc2_cam_py` leaves the
+  cooling alone when it opens the camera; whether the SDK switches it on by itself is not known yet.
+- **Unplugged.** The SDK reports the loss; the acquisition ends as with an unplugged webcam (below).
+- **Pixel pitch** comes from the SDK, for the MTR3CMOS09000KMA 3.76 µm.
+
 ### Simulated (`SimulatedCamera`)
 - **Purpose.** A camera without hardware, for tests and development, running through the same
   buffer path.
@@ -676,6 +729,7 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   is −20 … 30 °C. `temperature_c` approaches the setpoint (or 25 °C with the cooling off)
   exponentially with a time constant of 0.3 s, so 25 → −10 °C takes about 1.3 s;
   `is_temperature_reached` is `True` within 0.5 °C. The temperature does not change the image.
+  `keep_cooling_on_close` works as on a real camera.
 - **Fixed values:** pixel pitch 5.86 µm, serial `SIM-0001` (or the given serial), index 0.
 - **Vendor options:**
   - `pixel_format` (`"Mono16"` default, `"Mono8"`, or `"PolarMono8"`, `"PolarMono12"`: a
@@ -740,10 +794,10 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
 
 | Name | Description |
 |---|---|
-| `uc2_cam_py.list_cameras()` | Every camera that can be opened, over all vendors: `list[CameraInfo]` (`vendor`, `model`, `serial`, `connection_type` — `""` for the simulated camera —, `device`, the stable path of a V4L2 webcam, else `None`, and for HikRobot and Daheng `user_name` and `ip`, else `""`), in the order of `vendors()`. A vendor whose search fails is skipped with a WARNING. Open one with `create_camera(vendor=info.vendor, serial=info.serial)`, a V4L2 webcam with `create_camera(vendor="V4L2", device=info.device)`. |
+| `uc2_cam_py.list_cameras()` | Every camera that can be opened, over all vendors: `list[CameraInfo]` (`vendor`, `model`, `serial`, `connection_type` — `""` for the simulated camera —, `device`, the stable path of a V4L2 webcam, else `None`, and for HikRobot and Daheng `user_name` and `ip`, else `""`), in the order of `vendors()`. A vendor whose search fails is skipped with a WARNING. Open one with `create_camera(vendor=info.vendor, serial=info.serial)`, a V4L2 webcam with `create_camera(vendor="V4L2", device=info.device)`, a ToupTek camera (`serial` is `""`) with `create_camera(vendor="ToupTek", index=...)`. |
 | `python -m uc2_cam_py` | Interactive: lists the cameras (index, name, vendor, connection, serial), opens the one whose index is typed with `debug_window=True` and `store_image_data=False`, and runs until Enter, Ctrl+C or the window is closed. |
 | `uc2_cam_py.defaults` | Default values (vendor, buffer size, warning threshold, recording path); to be overridden by `config.yaml` later. |
-| `uc2_cam_py.vendors()` | Available vendor names. A vendor this build cannot drive is left out: without the MVS SDK, `"HikRobot"`; without the Galaxy SDK, `"Daheng"`; without `linux/videodev2.h`, `"V4L2"`. |
+| `uc2_cam_py.vendors()` | Available vendor names. A vendor this build cannot drive is left out: without the MVS SDK, `"HikRobot"`; without the Galaxy SDK, `"Daheng"`; without the Toupcam SDK, `"ToupTek"`; without `linux/videodev2.h`, `"V4L2"`. |
 
 `uc2_cam_py._hik` is the compiled low-level module and is not part of this interface.
 
@@ -849,7 +903,7 @@ camera first).
 - the settings JSON in the session comment (with `temperature_c` and `temperature_setpoint_c`
   since 2.6.0),
 - the sensor temperature and the cooling: `temperature_c`, `temperature_setpoint_c`,
-  `range_temperature_setpoint_c`, `can_set_temperature`, `is_temperature_reached` (2.6.0).
+  `range_temperature_setpoint_c`, `can_set_temperature`, `is_temperature_reached` (2.6.0), `keep_cooling_on_close`.
 
 ## 11. Known limitations
 
@@ -857,6 +911,11 @@ camera first).
   - Tested with two USB3 cameras, the MER2-502-79U3M POL and the MER2-1220-32U3M, on x86-64. GigE
     cameras, colour cameras and the Raspberry Pi are untested. The cable was pulled during a live view, not during a
     recording to disk.
+- **ToupTek.** Not tried on a camera yet. Checked without one, with the real SDK: search, error
+  messages, the data of the MTR3CMOS09000KMA from the SDK's model table, and the conversion of the
+  units. Open until then: images, losses, cooling, binning and ROI, unplugging, and how long `stop()`
+  and `close()` take during a long exposure. No other model is known to work, colour cameras and
+  GigE are not supported.
 - **Trigger.** Only a placeholder; the camera always runs in free-run mode.
 - **Frames a HikRobot camera drops** (§7.5) are read from the frame number of the SDK
   (`nFrameNum`). Confirmed with a USB3 camera. On GigE the number is 16 bits wide: frames dropped

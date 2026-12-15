@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import uc2_cam_py
 from uc2_cam_py import BINNING_FACTORS, CONNECTION_TYPES
 
 from conftest import BUFFER, wait_for_frames
@@ -39,7 +40,9 @@ def test_temperature_properties_follow_the_capability(camera) -> None:
         assert rng is None
         assert camera.temperature_setpoint_c is None
         assert camera.is_temperature_reached is None
+        assert camera.keep_cooling_on_close is None
         return
+    assert camera.keep_cooling_on_close is False      # the default
     # Not _check_range: a setpoint range may well start below 0 degC.
     assert isinstance(rng, tuple) and len(rng) == 2
     lo, hi = rng
@@ -71,7 +74,7 @@ def test_pixel_geometry(camera) -> None:
 
 def test_identity_properties(camera) -> None:
     assert camera.connection_type in CONNECTION_TYPES
-    assert camera.vendor in ("Simulated", "HikRobot", "Daheng", "V4L2")
+    assert camera.vendor in ("Simulated", "HikRobot", "Daheng", "ToupTek", "V4L2")
     assert isinstance(camera.serial, str) and camera.serial
     assert isinstance(camera.index, int) and camera.index >= 0
     assert camera.buffer_size == BUFFER
@@ -111,6 +114,15 @@ def test_simulated_values(sim_camera) -> None:
     assert sim_camera.model == "UC2-SIM"
     assert sim_camera.pixel_format == "Mono16"
     assert sim_camera.image_size == (400, 200)
+
+
+def test_the_pixel_pitch_of_the_device_wins_over_the_table(monkeypatch, open_camera) -> None:
+    """An SDK that knows the pitch (ToupTek) needs no table; it stays readable after close()."""
+    monkeypatch.setattr(uc2_cam_py._hik.RemoteCamera, "pixel_pitch_um", lambda self: (3.76, 3.8))
+    cam = open_camera()
+    assert cam.pixel_pitch_um == (3.76, 3.8)
+    cam.close()
+    assert cam.pixel_pitch_um == (3.76, 3.8)
 
 
 @pytest.mark.hardware

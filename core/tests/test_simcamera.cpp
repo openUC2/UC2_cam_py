@@ -824,3 +824,101 @@ TEST_CASE("a device without temperature support keeps the CameraBase defaults", 
     CHECK(t == 1.0);    // the out parameters are left alone
     CHECK(reached);
 }
+
+namespace {
+
+/// A simulated camera that counts how often its cooling is switched off.
+class CountingSim : public SimCamera
+{
+public:
+    using SimCamera::SimCamera;
+    ~CountingSim() override { close(); }
+
+    bool disableCooling() override
+    {
+        ++offCalls;
+        return SimCamera::disableCooling();
+    }
+    void lose() { reportDeviceLost("unplugged (test)"); }
+
+    int offCalls = 0;
+};
+
+} // namespace
+
+TEST_CASE("close switches a running cooling off unless keep_cooling_on_close is set", "[camera][sim][temperature]")
+{
+    SimCamera::Options opt;
+    opt.sensorWidth  = 64;
+    opt.sensorHeight = 32;
+
+    SECTION("by default")
+    {
+        CountingSim cam(opt);
+        CHECK_FALSE(cam.keepCoolingOnClose());
+        REQUIRE(cam.setTemperatureSetpointC(-5.0));
+        cam.close();
+        CHECK(cam.offCalls == 1);
+        cam.close();   // once only
+        CHECK(cam.offCalls == 1);
+    }
+    SECTION("kept on request")
+    {
+        CountingSim cam(opt);
+        cam.setKeepCoolingOnClose(true);
+        CHECK(cam.keepCoolingOnClose());
+        REQUIRE(cam.setTemperatureSetpointC(-5.0));
+        cam.close();
+        CHECK(cam.offCalls == 0);
+    }
+    SECTION("nothing to switch off: cooling is off")
+    {
+        CountingSim cam(opt);
+        cam.close();
+        CHECK(cam.offCalls == 0);
+    }
+    SECTION("not after the camera was lost: there is nothing to talk to")
+    {
+        CountingSim cam(opt);
+        REQUIRE(cam.setTemperatureSetpointC(-5.0));
+        cam.lose();
+        cam.close();
+        CHECK(cam.offCalls == 0);
+    }
+}
+
+TEST_CASE("a device without cooling keeps the flag, and close does not touch the cooling", "[camera][temperature]")
+{
+    FakeCamera cam;
+    CHECK_FALSE(cam.keepCoolingOnClose());
+    cam.setKeepCoolingOnClose(true);
+    CHECK(cam.keepCoolingOnClose());
+    double x = 1.0, y = 2.0;
+    CHECK_FALSE(cam.getPixelPitchUm(x, y));   // no pitch from the device: the Python table decides
+    CHECK(x == 1.0);
+    CHECK(y == 2.0);
+    cam.close();
+}
+
+TEST_CASE("Mono14 is stored as one 16-bit channel", "[camera][pixel]")
+{
+    const hik::PixelLayout l = hik::pixelLayout(hik::pfnc::Mono14);
+    CHECK(l.supported);
+    CHECK(l.channels == 1);
+    CHECK(l.depth == hik::PixelDepth::UInt16);
+    CHECK(std::string(l.name) == "Mono14");
+    CHECK(hik::pfnc::Mono14 == 0x01100025);   // GenICam PFNC
+
+    FakeCamera cam(hik::pfnc::Mono14);
+    REQUIRE(cam.start());
+    const std::vector<uint16_t> frame(32, 16383);   // 8 x 4, the largest 14-bit value
+    cam.push(frame.data(), frame.size() * sizeof(uint16_t));
+    CameraBase::Image img;
+    REQUIRE(cam.readLatest(img));
+    CHECK(img.header.depth == static_cast<uint8_t>(hik::PixelDepth::UInt16));
+    CHECK(img.header.frameBytes == 64);
+    uint16_t first = 0;
+    std::memcpy(&first, img.handle.data(), sizeof(first));
+    CHECK(first == 16383);   // as delivered: right-aligned, not rescaled
+    cam.stop();
+}

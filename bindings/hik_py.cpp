@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -50,6 +51,12 @@
 #endif
 #ifndef HIK_DAHENG_MISSING_REASON
 #define HIK_DAHENG_MISSING_REASON ""
+#endif
+#ifndef HIK_HAVE_TOUPTEK         // and for ToupTek
+#define HIK_HAVE_TOUPTEK 0
+#endif
+#ifndef HIK_TOUPTEK_MISSING_REASON
+#define HIK_TOUPTEK_MISSING_REASON ""
 #endif
 
 namespace py = pybind11;
@@ -434,6 +441,25 @@ void bindCameraApi(py::class_<Cam, Holder>& cls)
         .def("temperature_reached", [](Cam& c) {
                 return valueOrNone<bool>([&c](bool& v) { return c.getTemperatureReached(v); }); },
             "bool | None: Setpoint reached; None if unknown (not settable, cooling off).")
+        .def("keep_cooling_on_close", &Cam::keepCoolingOnClose, GilFree(),
+             "bool: close() leaves a running cooling on (default False: it switches it off).")
+        .def("set_keep_cooling_on_close", [](Cam& c, bool keep) {
+                py::gil_scoped_release release;
+                if constexpr (std::is_same_v<decltype(c.setKeepCoolingOnClose(keep)), void>)
+                {
+                    c.setKeepCoolingOnClose(keep);
+                    return true;
+                }
+                else
+                {
+                    return c.setKeepCoolingOnClose(keep);
+                } },
+            py::arg("keep"), "bool: False if the camera process did not take it.")
+        .def("pixel_pitch_um", [](Cam& c) -> py::object {
+                double x = 0.0, y = 0.0;
+                if (!noGil([&] { return c.getPixelPitchUm(x, y); })) { return py::none(); }
+                return py::make_tuple(x, y); },
+            "tuple[float, float] | None: Pixel pitch (x, y) in um, where the device or its SDK tells.")
 
         .def("set_buffer_config",
              [](Cam& c, uint32_t slot_count, const std::string& storage_path,
@@ -509,6 +535,9 @@ PYBIND11_MODULE(_hik, m)
     // Daheng: the same for the Galaxy SDK and uc2_cam_worker_daheng.
     m.attr("HAVE_DAHENG") = static_cast<bool>(HIK_HAVE_DAHENG);
     m.attr("DAHENG_MISSING_REASON") = std::string(HIK_DAHENG_MISSING_REASON);
+    // ToupTek: the same for the Toupcam SDK and uc2_cam_worker_touptek.
+    m.attr("HAVE_TOUPTEK") = static_cast<bool>(HIK_HAVE_TOUPTEK);
+    m.attr("TOUPTEK_MISSING_REASON") = std::string(HIK_TOUPTEK_MISSING_REASON);
     // Angles of the channels of a PolarMono* image (PolarMosaic.h).
     m.attr("POLARIZATION_ANGLES_DEG") = py::make_tuple(hik::kPolarAnglesDeg[0], hik::kPolarAnglesDeg[1],
                                                        hik::kPolarAnglesDeg[2], hik::kPolarAnglesDeg[3]);

@@ -14,8 +14,8 @@ Jeder Punkt hat einen **Befehl**, das **erwartete** Ergebnis und was bei einer A
 zu tun ist. Am Ende steht die [Ergebnistabelle](#13-ergebnis) zum Ausfüllen und Zurückmelden.
 
 **Zeitbedarf:** etwa eine Stunde, das meiste davon Kompilieren. Die Hardware-Schritte in §9
-brauchen eine HikRobot-Kamera, die in §9.1 eine Daheng-Kamera und die in §12 eine USB-Webcam; ohne
-Kamera fallen sie weg.
+brauchen eine HikRobot-Kamera, die in §9.1 eine Daheng-Kamera, die in §9.2 eine ToupTek-Kamera und die
+in §12 eine USB-Webcam; ohne Kamera fallen sie weg.
 
 ---
 
@@ -80,23 +80,29 @@ cd UC2_cam_py
 git checkout main               # oder der zu prüfende Commit
 cp <Download-Ordner>/MVS-5.1.1_Linux_aarch64_20261016.zip External/hik/
 cp <Download-Ordner>/Galaxy_Linux-arm64_Gige-U3_2.4.2507.8231.zip External/daheng/
+cp <Download-Ordner>/toupcamsdk.20260908.zip External/touptek/
 uv run fetch_mvs
 uv run fetch_daheng
-ls External/hik/MVS/lib/aarch64/libMvCameraControl.so* External/daheng/Galaxy/aarch64/lib/armv8
+uv run fetch_touptek
+ls External/hik/MVS/lib/aarch64/libMvCameraControl.so* External/daheng/Galaxy/aarch64/lib/armv8 \
+   External/touptek/Toupcam/linux/arm64/glibc
 ```
 
-Jedes der beiden SDKs ist optional. Wer nur HikRobot-Kameras hat, lässt die Daheng-Zeilen weg, und
-umgekehrt.
+Jedes der drei SDKs ist optional. Wer nur HikRobot-Kameras hat, lässt die Zeilen von Daheng und
+ToupTek weg, und umgekehrt.
 
 - **Erwartet:**
   - `fetch_mvs` meldet `MVS-…_Linux_aarch64_….zip -> External/hik/MVS (aarch64)`.
   - Danach gibt es `External/hik/MVS/lib/aarch64/`.
   - `fetch_daheng` meldet `Galaxy_Linux-arm64_….zip -> External/daheng/Galaxy/aarch64`. Danach liegen
     in `lib/armv8/` vier Dateien: `libgxiapi.so`, `liblog4cplus_gx.so`, `GxU3VTL.cti`, `GxGVTL.cti`.
+  - `fetch_touptek` meldet `Toupcam SDK 60.32549.20260908 (x86_64, aarch64)`. Danach liegt in
+    `linux/arm64/glibc/` die Datei `libtoupcam.so`.
 - **Hinweis zur Seitengröße:**
   - **MVS:** Die aarch64-Bibliotheken des SDK 5.1.1 sind auf 64 KiB ausgerichtet. Sie laden damit
     auch mit 16-KB-Seiten; am PC ist das mit `readelf -lW` für alle 27 Bibliotheken geprüft.
   - **Galaxy:** `liblog4cplus_gx.so` passt nur zu 4-KB-Seiten (§9.1). Bauen geht trotzdem.
+  - **Toupcam:** `libtoupcam.so` passt auch zu 16-KB-Seiten; am PC aus der Datei geprüft.
 - **Sonst:**
   - Meldet `fetch_mvs`, es gebe kein Paket: Der Dateiname muss unverändert
     `MVS-<Version>_Linux_aarch64_<Datum>.zip` lauten ([External/hik/README.md](../External/hik/README.md)).
@@ -107,19 +113,19 @@ umgekehrt.
 
 ```bash
 uv sync
-uv run python -c "import uc2_cam_py as u; print(u.__version__, u._hik.HAVE_MVS, u._hik.HAVE_DAHENG, u.vendors())"
+uv run python -c "import uc2_cam_py as u; print(u.__version__, u._hik.HAVE_MVS, u._hik.HAVE_DAHENG, u._hik.HAVE_TOUPTEK, u.vendors())"
 ```
 
-- **Erwartet mit beiden SDKs:** `3.0.0 True True ['Daheng', 'HikRobot', 'Simulated', 'V4L2']` und
-  keine ERROR-Zeile.
+- **Erwartet mit allen drei SDKs:** `3.0.0 True True True ['Daheng', 'HikRobot', 'Simulated', 'ToupTek', 'V4L2']`
+  und keine ERROR-Zeile.
 - **Ohne MVS:** `HAVE_MVS` ist `False`, `'HikRobot'` fehlt in der Liste, und eine ERROR-Zeile nennt
   den Grund.
 - **Ohne Galaxy:** `HAVE_DAHENG` ist `False` und `'Daheng'` fehlt. Eine ERROR-Zeile gibt es dafür
-  nicht.
+  nicht. Ebenso ohne Toupcam-SDK mit `HAVE_TOUPTEK` und `'ToupTek'`.
 - **Sonst:**
   - Kompilierfehler: die Ausgabe von `uv sync -v` sichern.
-  - `HAVE_MVS` oder `HAVE_DAHENG` ist `False`, obwohl das SDK da ist:
-    `uv run python -c "import uc2_cam_py as u; print(u._hik.MVS_MISSING_REASON, u._hik.DAHENG_MISSING_REASON)"`
+  - `HAVE_MVS`, `HAVE_DAHENG` oder `HAVE_TOUPTEK` ist `False`, obwohl das SDK da ist:
+    `uv run python -c "import uc2_cam_py as u; print(u._hik.MVS_MISSING_REASON, u._hik.DAHENG_MISSING_REASON, u._hik.TOUPTEK_MISSING_REASON)"`
     nennt den Grund.
 
 ## 5. C++-Build und Tests (Debug)
@@ -130,7 +136,8 @@ uv run c_tests
 
 - **Erwartet:**
   - Beim Konfigurieren meldet CMake `Using MVS library: …/External/hik/MVS/lib/aarch64/libMvCameraControl.so`
-    und `Using Galaxy SDK 2.4… : …/External/daheng/Galaxy/aarch64`.
+    und `Using Galaxy SDK 2.4… : …/External/daheng/Galaxy/aarch64`, dazu
+    `Using Toupcam SDK 60.32549.20260908 (bundled): …/External/touptek/Toupcam`.
   - Am Ende steht `100% tests passed`. Die Hardware-Tests stehen ohne Kamera auf „Skipped“.
   - **Mit Galaxy-SDK und 16-KB-Seiten** (Standardkernel des Pi 5) bricht schon der Build ab, sobald er
     `hikcam_daheng_tests` zum Erstellen der Testliste startet. Dann entweder den 4-KB-Kernel nehmen
@@ -510,6 +517,46 @@ EOF
   - Keine Kamera, aber `lsusb -d 2ba2:` zeigt sie: Die udev-Regel fehlt oder wirkt erst nach dem
     Neueinstecken.
 
+### 9.2 Mit ToupTek-Kamera
+
+Der Teil für ToupTek ist noch an keiner Kamera gelaufen, auch nicht am PC. Die Prüfungen am Gerät
+stehen in [openPoints.md](../openPoints.md), „ToupTek am Gerät prüfen“. **Am besten zuerst am PC, dann
+hier.**
+
+**Schon ohne Kamera** zeigt sich, ob das SDK mit dem Standardkernel (16-KB-Seiten) lädt:
+
+```bash
+W=$(uv run python -c "from uc2_cam_py import _process; print(_process.worker_path('ToupTek'))")
+"$W" --sdk-path          # …/uc2_cam_py/_touptek
+uv run pytest tests/test_touptek.py -m "not hardware"
+```
+
+**Mit Kamera**, je Rechner einmal die udev-Regel aus der README („USB cameras: udev rules“). Den
+USB-Speicher wie in §9 einstellen; ein Bild der MTR3CMOS09000KMA hat in Mono14 18 MB.
+
+```bash
+lsusb -d 0547:                                  # die Kamera
+uv run main                                     # ToupTek wählen, Live-Bild
+uv run pytest -m hardware -k touptek
+uv run python - <<'EOF'
+import logging, time, uc2_cam_py
+logging.basicConfig(level=logging.INFO)
+for fmt in ("Mono14", "Mono8"):
+    with uc2_cam_py.create_camera(vendor="ToupTek", pixel_format=fmt, store_image_data=False) as cam:
+        cam.exposure_time_ms = 1.0
+        cam.start(); time.sleep(30)
+        print(fmt, cam.image_size, cam.frame_rate_per_sec, "Bilder/s"); cam.stop()
+EOF
+```
+
+- **Erwartet:**
+  - `--sdk-path` nennt das Verzeichnis im Paket, auch mit 16-KB-Seiten.
+  - Die Tests mit Kamera sind bestanden, das Live-Bild läuft.
+  - Bildrate und ein eventuelles `the camera dropped N frame(s)` im Log notieren.
+- **Sonst:**
+  - WARNING `… needs a udev rule …`: Die udev-Regel fehlt.
+  - `lsusb -t` zeigt 480M statt 5000M: USB2-Port oder Kabel ohne USB3. `connection_type` ist dann `USB2`.
+
 ## 10. OME-TIFF-Export
 
 ```bash
@@ -686,7 +733,7 @@ Systemdaten einsammeln:
 { date -I; tr -d '\0' </proc/device-tree/model; echo; . /etc/os-release; echo "$PRETTY_NAME"
   uname -r; getconf PAGESIZE; gcc --version | head -1; cmake --version | head -1
   vcgencmd pmic_read_adc EXT5V_V; od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current
-  git rev-parse --short HEAD; cat External/hik/MVS/VERSION External/daheng/Galaxy/aarch64/VERSION; } 2>/dev/null
+  git rev-parse --short HEAD; cat External/hik/MVS/VERSION External/daheng/Galaxy/aarch64/VERSION External/touptek/Toupcam/VERSION; } 2>/dev/null
 ```
 
 Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
@@ -695,8 +742,8 @@ Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
 | § | Punkt | Ergebnis (ok / Fehler / übersprungen) | Bemerkung |
 |---|---|---|---|
 | 1 | System, Seitengröße, Netzteil (`max_current`) | | |
-| 3 | SDKs: MVS `lib/aarch64`, Galaxy `lib/armv8` | | |
-| 4 | Import, `HAVE_MVS`, `HAVE_DAHENG` | | |
+| 3 | SDKs: MVS `lib/aarch64`, Galaxy `lib/armv8`, Toupcam `linux/arm64/glibc` | | |
+| 4 | Import, `HAVE_MVS`, `HAVE_DAHENG`, `HAVE_TOUPTEK` | | |
 | 5 | `uv run c_tests` | | |
 | 6 | Speicherordnung, 200 Runden | | |
 | 6 | dasselbe unter Last | | |
@@ -711,6 +758,8 @@ Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
 | 9.1 | Daheng mit Standardkernel: Meldung | | |
 | 9.1 | Daheng mit `kernel8.img`: Liste, Tests, Live-Bild | | |
 | 9.1 | Daheng: höchste Datenrate ohne Verlust, Bilder/s | | |
+| 9.2 | ToupTek ohne Kamera: `--sdk-path` mit 16-KB-Seiten | | |
+| 9.2 | ToupTek: Liste, Tests, Live-Bild, Bilder/s in Mono14 und Mono8 | | |
 | 10 | OME-TIFF-Export | | |
 | 11 | `CharacterizePerformance.py`: SD-Karte, SSD, langer Lauf, `to_rgba` | | |
 | 12 | Webcam: Liste, `--list`, `py_tests -m v4l2`, C++ `[v4l2]`, Aufnahme | | |

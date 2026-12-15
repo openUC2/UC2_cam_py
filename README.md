@@ -13,20 +13,23 @@ buffer, recording to disk and zero-copy image access.
 - **Vendors:** HikRobot cameras (GigE Vision and USB3 Vision, via the MVS SDK in
   `External/hik/MVS`), **Daheng cameras** (USB3 Vision and GigE Vision, via the Galaxy SDK in
   `External/daheng/Galaxy`), also **polarization cameras** with their four directions as
-  channels, **USB webcams** through the kernel's V4L2
+  channels, **ToupTek cameras** (USB, via the Toupcam SDK in `External/touptek/Toupcam`), also
+  cooled ones, **USB webcams** through the kernel's V4L2
   interface (vendor `"V4L2"`, images stored raw, also on a Raspberry Pi) and a
-  **simulated camera** for development and tests without hardware.
+  **simulated camera** for development and tests without hardware. The ToupTek part has not run with
+  a real camera yet, see [Tested hardware](#tested-hardware).
 - **One process per camera** (default): each camera runs in a process of its own, so several
   cameras spread over the CPU cores by themselves and a crashing camera SDK cannot take your
   application down. Images are still read zero-copy, from shared memory.
 - **No camera SDK in your application:** only the processes of HikRobot cameras
-  (`uc2_cam_worker_mvs`) load the MVS SDK and only those of Daheng cameras
-  (`uc2_cam_worker_daheng`) the Galaxy SDK, also for the camera search. The application and the
+  (`uc2_cam_worker_mvs`) load the MVS SDK, only those of Daheng cameras
+  (`uc2_cam_worker_daheng`) the Galaxy SDK and only those of ToupTek cameras
+  (`uc2_cam_worker_touptek`) the Toupcam SDK, also for the camera search. The application and the
   processes of the other cameras (`uc2_cam_worker`) never load one.
 - **C++ core** (`hikcam_core`): ring buffer
   ([Docs/RingBuff_REF.md](Docs/RingBuff_REF.md)), camera abstraction, camera process and its
-  protocol, logging. Free of any camera SDK; the HikRobot part and the Daheng part are
-  libraries of their own (`hikcam_mvs`, `hikcam_daheng`).
+  protocol, logging. Free of any camera SDK; the HikRobot, Daheng and ToupTek parts are
+  libraries of their own (`hikcam_mvs`, `hikcam_daheng`, `hikcam_touptek`).
 - **Tools:** `uv run main` (list the cameras, live view), a ring-buffer example, profiling and
   sanitizer setups ([Docs/Tooling.md](Docs/Tooling.md)).
 - **Platforms:** Linux on x86_64 and aarch64 (Raspberry Pi 5; the steps of a first run there are in
@@ -37,12 +40,13 @@ buffer, recording to disk and zero-copy image access.
 ```
 UC2_cam_py/
 ├── core/                     # the C++ library
-│   ├── CMakeLists.txt        #   builds hikcam_core, hikcam_mvs (MVS SDK), hikcam_daheng (Galaxy SDK), tests
+│   ├── CMakeLists.txt        #   builds hikcam_core, one library per SDK (hikcam_mvs, ..._daheng, ..._touptek), tests
 │   ├── cmake/                #   finds the SDKs and checks that they fit
 │   ├── include/              #   headers
 │   │   ├── CameraBase.h      #     vendor-neutral camera + ring-buffer acquisition
 │   │   ├── HikCamera.h       #     HikRobot implementation (MVS SDK)
 │   │   ├── DahengCamera.h    #     Daheng implementation (Galaxy SDK)
+│   │   ├── ToupTekCamera.h   #     ToupTek implementation (Toupcam SDK)
 │   │   ├── SimCamera.h       #     simulated camera (walking Gaussian spot)
 │   │   ├── V4l2Camera.h      #     V4L2 implementation (USB webcams, images raw)
 │   │   ├── V4l2Device.h      #     thin V4L2 wrapper (enumerate/formats/controls/mmap)
@@ -54,11 +58,12 @@ UC2_cam_py/
 │   │   ├── CamIpc.h          #     messages between the two (Unix socket, fd passing)
 │   │   ├── MvsCamera.h       #     thin MVS SDK wrapper (enumerate/open/nodes)
 │   │   ├── GxDevice.h        #     thin Galaxy SDK wrapper (enumerate/open/nodes)
+│   │   ├── ToupcamDevice.h   #     thin Toupcam SDK wrapper (enumerate/open/options)
 │   │   ├── ImageWindow.h     #     minimal X11 preview window
 │   │   ├── UC2Version.h      #     hik::version(), from the file VERSION
 │   │   └── hikLog.h          #     logging with a replaceable sink
 │   ├── src/                  #   library sources
-│   ├── worker/               #   main() of the camera processes: uc2_cam_worker, ..._mvs, ..._daheng
+│   ├── worker/               #   main() of the camera processes: uc2_cam_worker, ..._mvs, ..._daheng, ..._touptek
 │   └── tests/                #   C++ unit tests (Catch2)
 ├── Examples/                 # programs built on the core (-DHIK_BUILD_EXAMPLES, default ON)
 │   ├── RingBuffExample.cpp   #   ring-buffer walkthrough with simulated frames
@@ -73,6 +78,7 @@ UC2_cam_py/
 │   ├── data.py               #   ImgData, ImgMetaData
 │   ├── hikrobot.py           #   HikRobot vendor class (+ model table)
 │   ├── daheng.py             #   Daheng vendor class (+ model table)
+│   ├── touptek.py            #   ToupTek vendor class (+ model table)
 │   ├── simulated.py          #   simulated vendor class
 │   ├── v4l2.py               #   V4L2 vendor class (USB webcams)
 │   ├── _preview.py           #   live-view window behind create_camera(debug_window=True)
@@ -101,7 +107,7 @@ flowchart TD
         subgraph P["uc2_cam_py — Python package"]
             CAM["create_camera · Camera  ·  camera.py"]
             DATA["ImgData · ImgMetaData  ·  data.py"]
-            VEND["HikRobotCamera · DahengCamera · V4L2Camera · SimulatedCamera"]
+            VEND["HikRobotCamera · DahengCamera · ToupTekCamera · V4L2Camera · SimulatedCamera"]
             LOG["log forwarder thread  ·  _logging.py"]
         end
         subgraph EXT["_hik — pybind11 extension  ·  bindings/hik_py.cpp"]
@@ -111,10 +117,10 @@ flowchart TD
         end
         P --> EXT
     end
-    subgraph WP["Camera process — one per camera: uc2_cam_worker_mvs (HikRobot), uc2_cam_worker_daheng or uc2_cam_worker"]
+    subgraph WP["Camera process — one per camera: uc2_cam_worker_mvs (HikRobot), uc2_cam_worker_daheng, uc2_cam_worker_touptek or uc2_cam_worker"]
         BASE["CameraBase (start/stop, settings, deliverFrame)"]
         RB["RingBuffer in a sealed memfd + FileStreamSink (.uc2rb)"]
-        DEV["HikCamera → MvsCamera  ·  DahengCamera → GxDevice  ·  V4l2Camera  ·  SimCamera"]
+        DEV["HikCamera → MvsCamera  ·  DahengCamera → GxDevice  ·  ToupTekCamera → ToupcamDevice  ·  V4l2Camera  ·  SimCamera"]
     end
     RC <-- "Unix socket: settings, logs, ring fd" --> BASE
     IH -. "shared memory, read in place" .- RB
@@ -122,6 +128,8 @@ flowchart TD
     SDK --> HW([HikRobot camera])
     DEV -- "uc2_cam_worker_daheng only" --> GX["Galaxy SDK — libgxiapi  ·  uc2_cam_py/_daheng"]
     GX --> DHW([Daheng camera])
+    DEV -- "uc2_cam_worker_touptek only" --> TC["Toupcam SDK — libtoupcam  ·  uc2_cam_py/_touptek"]
+    TC --> THW([ToupTek camera])
 ```
 
 Acquisition runs entirely in C++ and never needs the GIL: the device thread
@@ -133,14 +141,15 @@ is a memfd that the camera process hands to the application, which maps it, so
 reading stays zero-copy. Settings are calls over a socket. If a camera process
 dies, the camera is reported lost, images already read stay valid, and the other
 cameras and the application carry on. With `separate_process=False` the same
-C++ code runs in the application process instead; HikRobot and Daheng cameras do
+C++ code runs in the application process instead; HikRobot, Daheng and ToupTek cameras do
 not offer that, because it would load their SDK there.
 
 There is one camera program per SDK: `uc2_cam_worker` has none and serves the
 simulated camera and webcams, `uc2_cam_worker_mvs` links the MVS SDK and serves
-HikRobot, `uc2_cam_worker_daheng` links the Galaxy SDK and serves Daheng. Two SDKs
+HikRobot, `uc2_cam_worker_daheng` links the Galaxy SDK and serves Daheng, and
+`uc2_cam_worker_touptek` links the Toupcam SDK and serves ToupTek. Two SDKs
 therefore never meet in one process, and an SDK that is missing or crashes affects
-its own vendor only. `list_cameras()` starts the two with an SDK for a moment to
+its own vendor only. `list_cameras()` starts those with an SDK for a moment to
 search for their cameras.
 
 A polarization camera sorts its image on the way into the ring slot: that takes the
@@ -202,6 +211,15 @@ sequenceDiagram
   package only logs that at INFO level.
   Once per machine, with `sudo`: the [udev rule](#usb-cameras-udev-rules) and
   [USB memory](#daheng-cameras-are-not-found).
+- **The ToupTek Toupcam SDK — optional in the same way.** Put ToupTek's package
+  (`toupcamsdk.<date>.zip`, one for all architectures) into `External/touptek/` and run
+  `uv run fetch_touptek` once; see [External/touptek/README.md](External/touptek/README.md). The
+  switch is `HIK_TOUPTEK` (`AUTO`, `ON`, `OFF`), the path `TOUPTEK_ROOT`
+  ([FAQ](#how-do-i-set-the-path-of-the-camera-sdk)), the copy in the package
+  `uc2_cam_py/_touptek/`: 68 MB on x86_64, 50 MB on aarch64. Without the SDK it is as with Daheng:
+  `vendors()` leaves `"ToupTek"` out, `create_camera(vendor="ToupTek")` raises a `RuntimeError` that
+  names the reason, and importing the package only logs that at INFO level.
+  Once per machine, with `sudo`: the [udev rule](#usb-cameras-udev-rules).
 - **USB webcams (V4L2)** need only the kernel header `linux/videodev2.h` (package
   `linux-libc-dev` on Debian/Raspberry Pi OS, `kernel-headers` on Fedora), which a compiler
   setup usually brings. The CMake switch `HIK_V4L2` works like `HIK_MVS`: `AUTO` (default),
@@ -260,8 +278,8 @@ camera need none.
    ls -l /dev/bus/usb/004/009
    ```
 
-- **ToupTek cameras are not supported by `uc2_cam_py` yet.** The rule is for ToupTek's own SDK and
-  programs. `04b4` is the ID of the USB chip maker Cypress, so the rule also opens other devices
+- **ToupTek:** which of the two IDs a camera has depends on the model; the MTR3CMOS09000KMA has
+  `0547`. `04b4` is the ID of the USB chip maker Cypress, so the rule also opens other devices
   with such a chip.
 - `MODE="0666"` lets every user of the computer use the camera.
 - For a camera of another vendor, `idVendor` is the four characters before the colon in `lsusb`.
@@ -317,7 +335,7 @@ logging.basicConfig(level=logging.INFO)          # the C++ core logs through Pyt
 print(uc2_cam_py.list_cameras())                 # every camera that can be opened (vendor, serial, ...)
 
 with uc2_cam_py.create_camera(
-    vendor="HikRobot",          # or "Daheng", "V4L2", "Simulated" (no hardware needed)
+    vendor="HikRobot",          # or "Daheng", "ToupTek", "V4L2", "Simulated" (no hardware needed)
     connection_type="USB3",     # "USB3" | "GigE" | None
     serial=None, index=None,    # neither -> first camera
     buffer_size=16,             # images in the ring buffer
@@ -335,6 +353,7 @@ with uc2_cam_py.create_camera(
     if cam.can_set_temperature:         # the camera has cooling (e.g. a TEC)
         cam.temperature_setpoint_c = -10.0   # None switches the cooling off
         print(cam.is_temperature_reached)    # False until the sensor gets there
+        cam.keep_cooling_on_close = False    # the default: close() switches the cooling off
 
     cam.start()
     img: ImgData | None = cam.get_last_image()
@@ -413,7 +432,8 @@ with uc2_cam_py.create_camera(vendor="Simulated", start_on_init=True, store_imag
 `uc2_cam_py.list_cameras()` lists every camera that can be opened, over all vendors
 (`CameraInfo`: vendor, model, serial, connection type; for a webcam its stable `device` path,
 for a HikRobot or Daheng camera its `user_name` and, with GigE, its `ip`); open one with
-`create_camera(vendor=info.vendor, serial=info.serial)`.
+`create_camera(vendor=info.vendor, serial=info.serial)`, a ToupTek camera with `index=...`, because
+its SDK tells the serial number only once the camera is open.
 
 **Polarization cameras (vendor `"Daheng"`).** Such a camera, e.g. the MER2-502-79U3M POL, has a
 polarizer on every pixel, in blocks of 2 x 2 with the directions 0, 45, 90 and 135 degrees. Its
@@ -461,6 +481,22 @@ The angles name the direction of the light that a channel passes: 0 degrees is a
 and they count counter-clockwise as seen from behind the camera. So the light of a monitor with
 vertical polarization is brightest in channel 2 (90 degrees) of an upright camera. The assignment was
 checked that way with the MER2-502-79U3M POL.
+
+**Cooled cameras (vendor `"ToupTek"`).** The images are the raw ones of the sensor, by default with
+the most bits it has: the MTR3CMOS09000KMA delivers `"Mono14"`, 0 to 16383 in `uint16`.
+`pixel_format="Mono8"` halves the amount of data. `binning` offers 1 and 2. This example has not run
+on a real camera yet:
+
+```python
+with uc2_cam_py.create_camera(vendor="ToupTek", store_image_data=False) as cam:
+    cam.temperature_setpoint_c = -10.0       # switches the cooling on
+    while not cam.is_temperature_reached:
+        time.sleep(1)
+    cam.exposure_time_ms = 2000
+    cam.start()
+    img = cam.wait_for_image(timeout_s=5.0)  # longer than the exposure
+    cam.keep_cooling_on_close = True         # stay cold for the next program; default: off on close
+```
 
 **USB webcams (vendor `"V4L2"`).** Any webcam the kernel drives with `uvcvideo` works, on a PC
 and on a Raspberry Pi, without extra libraries. Its images are stored raw, as the camera
@@ -525,8 +561,8 @@ uv run python Examples/export_recordings.py [FOLDER] # export every recording in
 
 **Python** (pytest). Most interface tests run several times: against the simulated
 camera (always, also as a polarization camera) and against a HikRobot camera, a
-Daheng camera and a webcam (marker `hardware`, skipped when none is connected). `display` tests open a preview window and are skipped
-without a display.
+Daheng camera, a ToupTek camera and a webcam (marker `hardware`, skipped when none is connected).
+`display` tests open a preview window and are skipped without a display.
 
 ```bash
 uv run all_tests                  # C++ and Python, both always run; exit code != 0 if one fails
@@ -564,9 +600,11 @@ Without presets, the core alone: `cmake -S core -B build/core -DHIK_BUILD_TESTS=
 The C++ unit tier (ring buffer, camera helpers, logging, the simulated camera
 end to end, error-code mapping, headless `ImageWindow`, SDK init) needs no
 camera. Everything that links an SDK is in a program of its own,
-`hikcam_mvs_tests` and `hikcam_daheng_tests`, so `hikcam_core_tests` also shows that the core needs no SDK.
+`hikcam_mvs_tests`, `hikcam_daheng_tests` and `hikcam_touptek_tests`, so `hikcam_core_tests` also
+shows that the core needs no SDK.
 The `[hardware]` tests (built by the presets) open a HikRobot camera
-through `MvsCamera` and `HikCamera`, a Daheng camera through `DahengCamera`, and a USB webcam through `V4l2Camera`
+through `MvsCamera` and `HikCamera`, a Daheng camera through `DahengCamera`, a ToupTek camera
+through `ToupTekCamera`, and a USB webcam through `V4l2Camera`
 (`UC2_V4L2_DEVICE`, else the first one found); they SKIP themselves when none is
 connected. `uv run py_tests -m v4l2` runs the Python tests on the webcam.
 
@@ -587,7 +625,7 @@ derives from it:
 | package metadata (`pip show`, wheel name) | `pyproject.toml` reads `VERSION` (`[tool.scikit-build.metadata.version]`) |
 | C++ `hik::version()`, `_hik.__version__` | `core/cmake/UC2Version.cmake` reads `VERSION`; only `core/src/Version.cpp` sees it |
 | `uc2_cam_py.__version__` | taken from `_hik`, so it is the version of the C++ code actually loaded |
-| `uc2_cam_worker --version`, also `..._mvs` and `..._daheng` | the camera process; `create_camera` refuses one of another version or protocol |
+| `uc2_cam_worker --version`, also `..._mvs`, `..._daheng` and `..._touptek` | the camera process; `create_camera` refuses one of another version or protocol |
 | every recording | `softwareVersion` in the `.uc2rb` header and the `.json` sidecar, `ImgMetaData.software_version` |
 
 A build picks up a changed `VERSION` by itself (CMake re-configures, uv rebuilds).
@@ -616,11 +654,11 @@ The C++ one launches `.venv/bin/python -m uc2_cam_py` under gdb, so breakpoints 
 
 **Cameras run in their own process by default.** Under gdb the configuration reaches the
 application side (bindings, `RemoteCamera`); `CameraBase`, `HikCamera`, the ring buffer's
-producer and the disk writer run in `uc2_cam_worker`, `uc2_cam_worker_mvs` or
-`uc2_cam_worker_daheng`. To debug those,
+producer and the disk writer run in `uc2_cam_worker`, `uc2_cam_worker_mvs`,
+`uc2_cam_worker_daheng` or `uc2_cam_worker_touptek`. To debug those,
 attach a second debugger to the camera process: `gdb -p <camera.process_id>`. For the simulated
 camera and webcams there is a second way: open them with `separate_process=False` (or set
-`uc2_cam_py.defaults.SEPARATE_PROCESS = False` first). HikRobot and Daheng cameras refuse
+`uc2_cam_py.defaults.SEPARATE_PROCESS = False` first). HikRobot, Daheng and ToupTek cameras refuse
 that with a `ValueError`.
 
 **The catch: `cmake --build --preset debug` alone is not enough.** Python does not import
@@ -676,8 +714,8 @@ selected in the CMake Tools status bar, in the active preset.
   `uc2_cam_worker_mvs` carries a DT_RPATH to the SDK in the package and gets the SDK variables
   when it is started. The environment of your application stays as it is. Remove those lines if
   no other software uses `/opt/MVS`.
-- **Which SDK is loaded?** `uc2_cam_worker_mvs --sdk-path` and `uc2_cam_worker_daheng --sdk-path`
-  print its directory, also without a camera; the programs are next to the `_hik` module in the installed package
+- **Which SDK is loaded?** `uc2_cam_worker_mvs --sdk-path`, likewise `uc2_cam_worker_daheng` and
+  `uc2_cam_worker_touptek`, prints its directory, also without a camera; the programs are next to the `_hik` module in the installed package
   (`.venv/lib/python3.13/site-packages/uc2_cam_py/`).
 - The camera runs with `TriggerMode = Off` (free-run); the `trigger` setting is a
   placeholder for now.
@@ -720,8 +758,8 @@ selected in the CMake Tools status bar, in the active preset.
 2. **`lsusb` shows it, but `uv run main` does not: most often the udev rule is missing.** Compare
    the numbers of bus and device in `lsusb` with the device file, e.g. `ls -l /dev/bus/usb/004/009`.
    If it does not start with `crw-rw-rw-`, create the rule:
-   [USB cameras: udev rules](#usb-cameras-udev-rules). For a Daheng camera, a WARNING in the log
-   says the same. (Webcams need no rule, but your user must be in the group `video`.)
+   [USB cameras: udev rules](#usb-cameras-udev-rules). For a Daheng or ToupTek camera, a WARNING in
+   the log says the same. (Webcams need no rule, but your user must be in the group `video`.)
 3. **The rule is there:** `uc2_cam_py.vendors()` must name the vendor of the camera, else the
    package was built without its SDK ([Requirements](#requirements)).
 4. **Still nothing:** see [Notes / troubleshooting](#notes--troubleshooting) for HikRobot and GigE
@@ -729,22 +767,22 @@ selected in the CMake Tools status bar, in the active preset.
 
 ## How do I set the path of the camera SDK?
 
-HikRobot cameras need the MVS SDK, Daheng cameras the Galaxy SDK; webcams and the simulated camera
-need none. Both paths are set in the same way. The text below uses HikRobot as the example; for
-Daheng put in the other names:
+HikRobot cameras need the MVS SDK, Daheng cameras the Galaxy SDK, ToupTek cameras the Toupcam SDK;
+webcams and the simulated camera need none. All paths are set in the same way. The text below uses
+HikRobot as the example; for the others put in their names:
 
-| | HikRobot | Daheng |
-|---|---|---|
-| CMake variable for the path | `MVS_ROOT` | `DAHENG_ROOT` |
-| the directory holds | `include/`, `lib/64` or `lib/aarch64` | `inc/`, `lib/x86_64` or `lib/armv8` |
-| default | `External/hik/MVS` | `External/daheng/Galaxy/x86_64` or `.../aarch64` |
-| filled by | `uv run fetch_mvs` | `uv run fetch_daheng` |
-| copy in the package | `uc2_cam_py/_mvs/` | `uc2_cam_py/_daheng/` |
-| switch `AUTO`, `ON`, `OFF` | `HIK_MVS` | `HIK_DAHENG` |
-| which one was built in | `grep HIKCAMTEST_MVS_ROOT build/*/CMakeCache.txt` | `grep HIKCAMTEST_DAHENG_ROOT build/*/CMakeCache.txt` |
-| if it is missing | ERROR on import | INFO on import, reason in the `RuntimeError` of `create_camera` |
+| | HikRobot | Daheng | ToupTek |
+|---|---|---|---|
+| CMake variable for the path | `MVS_ROOT` | `DAHENG_ROOT` | `TOUPTEK_ROOT` |
+| the directory holds | `include/`, `lib/64` or `lib/aarch64` | `inc/`, `lib/x86_64` or `lib/armv8` | `inc/`, `linux/x64` or `linux/arm64/glibc` |
+| default | `External/hik/MVS` | `External/daheng/Galaxy/x86_64` or `.../aarch64` | `External/touptek/Toupcam` |
+| filled by | `uv run fetch_mvs` | `uv run fetch_daheng` | `uv run fetch_touptek` |
+| copy in the package | `uc2_cam_py/_mvs/` | `uc2_cam_py/_daheng/` | `uc2_cam_py/_touptek/` |
+| switch `AUTO`, `ON`, `OFF` | `HIK_MVS` | `HIK_DAHENG` | `HIK_TOUPTEK` |
+| which one was built in: `grep <name> build/*/CMakeCache.txt` | `HIKCAMTEST_MVS_ROOT` | `HIKCAMTEST_DAHENG_ROOT` | `HIKCAMTEST_TOUPTEK_ROOT` |
+| if it is missing | ERROR on import | INFO on import, reason in the `RuntimeError` of `create_camera` | as with Daheng |
 
-Both at once, in any of the places below:
+Several at once, in any of the places below:
 
 ```toml
 config-settings-package = { uc2-cam-py = { "cmake.define.MVS_ROOT" = "/opt/MVS", "cmake.define.DAHENG_ROOT" = "/opt/Galaxy" } }
@@ -862,5 +900,6 @@ in a program of its own.
 | PC, AMD Ryzen 9 5900HX (x86_64) | Nobara Linux 44 (Fedora) |
 | Raspberry Pi 5 (aarch64) | Raspberry Pi OS 64-bit (Trixie) |
 
-**Not tested yet:** GigE cameras, colour cameras of HikRobot and Daheng, several real cameras at
+**Not tested yet:** ToupTek cameras (vendor `"ToupTek"`, written for the MTR3CMOS09000KMA, so far only
+run without a camera), GigE cameras, colour cameras of HikRobot and Daheng, several real cameras at
 once, and Daheng cameras and webcams on a Raspberry Pi.

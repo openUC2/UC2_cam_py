@@ -16,8 +16,8 @@ The three ways to get the newest image - polling, waiting, callback - are shown
 in ``Examples/newest_image.py``.
 
 Vendors: "HikRobot" (MVS SDK), "Daheng" (Galaxy SDK, also polarization cameras
-with four channels), "Simulated" (synthetic images, no hardware) and "V4L2" (USB
-webcams, images stored raw).
+with four channels), "ToupTek" (Toupcam SDK, also cooled cameras), "Simulated"
+(synthetic images, no hardware) and "V4L2" (USB webcams, images stored raw).
 The interface specification is ``Docs/UC2_cam_py_interface.md``.
 
 Importing the package loads no camera SDK - an SDK only ever runs in the
@@ -41,6 +41,7 @@ from .daheng import DahengCamera, no_daheng_message
 from .data import ImgData, ImgMetaData
 from .hikrobot import HikRobotCamera, no_mvs_message
 from .simulated import SimulatedCamera
+from .touptek import ToupTekCamera, no_touptek_message
 from .v4l2 import V4L2Camera
 
 #: Version of the package (SemVer, from the file VERSION). Taken from the compiled
@@ -57,6 +58,7 @@ __all__ = [
     "DahengCamera",
     "HikRobotCamera",
     "SimulatedCamera",
+    "ToupTekCamera",
     "V4L2Camera",
     "vendors",
     "CONNECTION_TYPES",
@@ -78,3 +80,6 @@ if not _hik.HAVE_DAHENG:
     # Only INFO: an installation for HikRobot cameras alone is complete without it.
     # create_camera(vendor="Daheng") names the reason and the way out.
     _logging.package_logger().info(no_daheng_message())
+
+if not _hik.HAVE_TOUPTEK:
+    _logging.package_logger().info(no_touptek_message())   # INFO, as for Daheng

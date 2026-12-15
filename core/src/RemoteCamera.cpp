@@ -30,8 +30,9 @@ using ipc::Op;
 const int kFastMs = 5000;
 /// Answer time for calls that open the device or (re)start a session.
 const int kSlowMs = 30000;
-/// How long close() waits for the camera process to end before killing it.
-const int kExitMs = 2000;
+/// How long close() waits for the camera process to end before killing it: it
+/// releases the camera after its answer to Close, within ipc::kReleaseMs.
+const int kExitMs = ipc::kReleaseMs + 2000;
 
 std::atomic<int> g_nextSource(1);
 
@@ -69,6 +70,9 @@ const char* opName(Op op)
     case Op::DisableCooling:        return "cooling setting";
     case Op::TemperatureReached:    return "temperature query";
     case Op::ListDevices:           return "camera search";
+    case Op::GetKeepCooling:        return "cooling query";
+    case Op::SetKeepCooling:        return "cooling setting";
+    case Op::PixelPitch:            return "pixel pitch query";
     default:                        return "request";
     }
 }
@@ -335,7 +339,14 @@ void RemoteCamera::close()
         }
         m_cv.notify_all();      // waitForImage() waiting for a session call gives up
         Reply r;
-        callLogged(req, r, kSlowMs);
+        if (callLogged(req, r, kSlowMs))
+        {
+            // The recording is complete. The camera process now releases the
+            // camera and ends (end-of-file); what it logs until then still
+            // arrives here, e.g. that the cooling was switched off.
+            std::unique_lock<std::mutex> lk(m_mtx);
+            m_cv.wait_for(lk, std::chrono::milliseconds(kExitMs), [this] { return m_lost; });
+        }
     }
     {
         std::lock_guard<std::mutex> lk(m_mtx);
@@ -812,6 +823,31 @@ bool RemoteCamera::setTemperatureSetpointC(double celsius)
 }
 
 bool RemoteCamera::disableCooling() { return callFlag(newRequest(Op::DisableCooling), kFastMs); }
+
+bool RemoteCamera::keepCoolingOnClose() { return callFlag(newRequest(Op::GetKeepCooling), kFastMs); }
+
+bool RemoteCamera::setKeepCoolingOnClose(bool keep)
+{
+    Message req = newRequest(Op::SetKeepCooling);
+    req.putFlag(keep);
+    Reply r;
+    return callLogged(req, r, kFastMs);
+}
+
+bool RemoteCamera::getPixelPitchUm(double& x, double& y)
+{
+    Message req = newRequest(Op::PixelPitch);
+    Reply r;
+    bool   known = false;
+    double px = 0.0, py = 0.0;
+    if (!callLogged(req, r, kFastMs) || !r.msg.getFlag(known) || !r.msg.getF64(px) || !r.msg.getF64(py) || !known)
+    {
+        return false;
+    }
+    x = px;
+    y = py;
+    return true;
+}
 
 bool RemoteCamera::getTemperatureReached(bool& reached)
 {

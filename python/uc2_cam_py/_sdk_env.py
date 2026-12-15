@@ -15,6 +15,8 @@ The Galaxy SDK (Daheng) finds its files next to its own library and needs no
 variable for them. It also keeps its cache there (``<hash>.cache``, about 40 KB
 per camera model), which cannot be moved; if the directory is not writable, it
 works without one, and opening a camera takes about a second longer.
+
+The Toupcam SDK (ToupTek) is a single library and needs nothing.
 """
 
 from __future__ import annotations
@@ -57,3 +59,8 @@ def daheng_environment() -> dict[str, str]:
     """Variables for a process that loads the Galaxy SDK."""
     # Its logging library otherwise writes "log4cplus:ERROR No appenders ..." to stderr.
     return {"LOG4CPLUS_LOGLOG_QUIETMODE": "1"}
+
+
+def touptek_environment() -> dict[str, str]:
+    """Variables for a process that loads the Toupcam SDK: none."""
+    return {}

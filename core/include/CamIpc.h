@@ -25,12 +25,17 @@ namespace hik {
 namespace ipc {
 
 static const uint32_t kMagic           = 0x43324355u;   ///< "UC2C" in memory order
-static const uint16_t kProtocolVersion = 6;   ///< 2: Hello carries the software version; 3: SetBufferConfig carries writeStats;
+static const uint16_t kProtocolVersion = 7;   ///< 2: Hello carries the software version; 3: SetBufferConfig carries writeStats;
                                               ///< 4: SetBufferConfig carries the full policy and its wait timeout;
                                               ///< 5: temperature (Capability::Temperature, Quantity::TemperatureC /
                                               ///<    TemperatureSetpointC, DisableCooling, TemperatureReached);
-                                              ///< 6: ListDevices
+                                              ///< 6: ListDevices;
+                                              ///< 7: GetKeepCooling / SetKeepCooling, PixelPitch; Close answers
+                                              ///<    once the acquisition is stopped, the release follows
 static const size_t   kHeadBytes       = 16;
+/// Longest time the camera process takes to release its camera after the
+/// answer to Close (cooling off, device, SDK); past it, it ends itself.
+static const int      kReleaseMs       = 5000;
 static const size_t   kMaxMessageBytes = 64 * 1024;     ///< far above the largest message (an 8 KiB comment)
 
 /// What a message is.
@@ -73,7 +78,9 @@ enum class Op : uint16_t
     SetStoragePath,     ///< str path -> flag
     Start,              ///< -> flag
     Stop,               ///< -> (nothing)
-    Close,              ///< -> (nothing); the camera process exits afterwards
+    Close,              ///< -> (nothing), once the acquisition is stopped and its recording
+                        ///< complete; the camera process then releases the camera (at most
+                        ///< kReleaseMs) and exits
     RecordingFile,      ///< -> str path
     FramesRejected,     ///< -> i64 count
     StreamStats,        ///< -> i64 saved, i64 dropped, flag error
@@ -82,8 +89,11 @@ enum class Op : uint16_t
     SimGainAuto,        ///< -> flag                      (Simulated only)
     DisableCooling,     ///< -> flag
     TemperatureReached, ///< -> flag known, flag reached
-    ListDevices         ///< str vendor, u32 log level -> u32 n, n x (str transport, str model,
+    ListDevices,        ///< str vendor, u32 log level -> u32 n, n x (str transport, str model,
                         ///< str serial, str user name, str ip); needs no open camera
+    GetKeepCooling,     ///< -> flag (CameraBase::keepCoolingOnClose)
+    SetKeepCooling,     ///< flag -> (nothing)
+    PixelPitch          ///< -> flag known, f64 x, f64 y (micrometres)
 };
 
 /// Argument of Op::CanSet.

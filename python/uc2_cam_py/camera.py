@@ -36,7 +36,8 @@ Roi = tuple[int, int, int, int]
 MAX_WAIT_MS = 2**32 - 1
 
 #: Connection types accepted by :func:`create_camera` (canonical spelling).
-#: "USB2" only occurs with V4L2 cameras (webcams); HikRobot and Daheng cameras are USB3 or GigE.
+#: HikRobot and Daheng cameras are USB3 or GigE, webcams (V4L2) USB2 or USB3, ToupTek cameras
+#: USB3, or USB2 at a USB2 port.
 CONNECTION_TYPES: tuple[str, ...] = ("USB3", "GigE", "USB2")
 
 #: Binning factors of the interface specification.
@@ -60,10 +61,11 @@ def register_vendor(cls: type[Camera]) -> type[Camera]:
 
 
 def vendors() -> list[str]:
-    """Names of the available vendors (e.g. ``["Daheng", "HikRobot", "Simulated", "V4L2"]``).
+    """Names of the available vendors (e.g. ``["Daheng", "HikRobot", "Simulated", "ToupTek", "V4L2"]``).
 
     A vendor this build cannot drive is left out: without the MVS SDK, HikRobot;
-    without the Galaxy SDK, Daheng; without ``linux/videodev2.h`` (not Linux), V4L2.
+    without the Galaxy SDK, Daheng; without the Toupcam SDK, ToupTek; without
+    ``linux/videodev2.h`` (not Linux), V4L2.
     """
     return [c.VENDOR for c in _VENDORS.values() if c._unavailable() is None]
 
@@ -74,13 +76,15 @@ class CameraInfo:
 
     Open it with ``create_camera(vendor=info.vendor, serial=info.serial)``, a
     V4L2 camera better with ``create_camera(vendor="V4L2", device=info.device)``:
-    cheap webcams often share a serial number.
+    cheap webcams often share a serial number. A ToupTek camera has no serial
+    number here: ``create_camera(vendor="ToupTek", index=...)``.
 
     Attributes:
         vendor (str): Vendor name as accepted by :func:`create_camera`.
         model (str): Camera model name.
-        serial (str): Serial number (may be empty for a V4L2 camera).
-        connection_type (str): ``"USB3"``, ``"GigE"``, ``"USB2"`` (V4L2 only), or
+        serial (str): Serial number (may be empty for a V4L2 camera, always empty for a ToupTek camera:
+            its SDK only tells it once the camera is open, see :attr:`Camera.serial`).
+        connection_type (str): ``"USB3"``, ``"GigE"``, ``"USB2"`` (V4L2, ToupTek), or
             ``""`` for a simulated camera.
         device (str | None): V4L2 only: the stable path of the camera,
             ``/dev/v4l/by-id/...`` (addition). None for the other vendors.
@@ -100,10 +104,10 @@ class CameraInfo:
 def list_cameras() -> list[CameraInfo]:
     """All cameras that can be opened, over every vendor (in the order of :func:`vendors`).
 
-    HikRobot and Daheng cameras are searched in a camera process of their own that
-    ends again afterwards, so no SDK is ever loaded into this process. A vendor whose search fails
-    (e.g. its SDK cannot be loaded) is skipped with a warning; the others are
-    still listed.
+    HikRobot, Daheng and ToupTek cameras are each searched in a camera process of
+    their own that ends again afterwards, so no SDK is ever loaded into this
+    process. A vendor whose search fails (e.g. its SDK cannot be loaded) is
+    skipped with a warning; the others are still listed.
 
     Returns:
         list[CameraInfo]: One entry per camera. Among the cameras of one vendor
@@ -204,6 +208,8 @@ class Camera:
             self._log.error(message)
             raise RuntimeError(message)
         self._pixel_count = (int(sensor[0]), int(sensor[1]))
+        # Read once: it never changes, and stays available after close().
+        self._device_pixel_pitch_um: tuple[float, float] | None = backend.pixel_pitch_um()
 
         try:
             self._check_resources(log_disk_estimate=True)
@@ -430,7 +436,13 @@ class Camera:
 
     @property
     def pixel_pitch_um(self) -> tuple[float, float] | None:
-        """tuple[float, float] | None: Centre-to-centre pixel distance (x, y) in um."""
+        """tuple[float, float] | None: Centre-to-centre pixel distance (x, y) in um.
+
+        From the camera's SDK if it knows it (ToupTek), else from the model table
+        of the vendor's module; None if neither has it.
+        """
+        if self._device_pixel_pitch_um is not None:
+            return self._device_pixel_pitch_um
         info = self._model_info()
         pitch = None if info is None else info.get("pixel_pitch_um")
         return None if pitch is None else (float(pitch[0]), float(pitch[1]))
@@ -673,6 +685,34 @@ class Camera:
         """
         reached = self._backend.temperature_reached()
         return None if reached is None else bool(reached)
+
+    @property
+    def keep_cooling_on_close(self) -> bool | None:
+        """bool | None: Whether the cooling stays on when the camera is closed (addition).
+
+        False (default): :meth:`close` switches the cooling off before it
+        releases the camera. True: it is left as it is, e.g. to open the camera
+        again soon without waiting for the temperature; what the camera does
+        then is up to its firmware. Also applies when the application ends
+        without closing the camera, but not once the camera is lost (unplugged).
+        Reading returns None on a camera without cooling, see
+        :attr:`can_set_temperature`; writing there: warning, no change.
+        """
+        if not self.can_set_temperature:
+            return None
+        return bool(self._backend.keep_cooling_on_close())
+
+    @keep_cooling_on_close.setter
+    def keep_cooling_on_close(self, value: bool) -> None:
+        self._require_open()
+        if not isinstance(value, bool):
+            raise TypeError(f"keep_cooling_on_close must be a bool, got {type(value).__name__}")
+        if not self.can_set_temperature:
+            self._log.warning("keep_cooling_on_close cannot be set on this camera, it has no cooling - ignored")
+            return
+        if not self._backend.set_keep_cooling_on_close(value):
+            raise RuntimeError("the camera process refused keep_cooling_on_close (see log)")
+        self._log.info(f"Cooling on close: {'stays as it is' if value else 'switched off'}")
 
     @property
     def binning(self) -> int:
@@ -1110,9 +1150,9 @@ def create_camera(
     """Open a camera and return it as a :class:`Camera`.
 
     Args:
-        vendor: ``"Daheng"``, ``"HikRobot"``, ``"Simulated"`` or ``"V4L2"`` (USB
-            webcam; case-insensitive); None -> ``defaults.VENDOR``.
-        connection_type: ``"USB3"``, ``"GigE"``, ``"USB2"`` (V4L2 only) or None (any).
+        vendor: ``"Daheng"``, ``"HikRobot"``, ``"Simulated"``, ``"ToupTek"`` or ``"V4L2"``
+            (USB webcam; case-insensitive); None -> ``defaults.VENDOR``.
+        connection_type: ``"USB3"``, ``"GigE"``, ``"USB2"`` (V4L2, ToupTek) or None (any).
         serial: Serial number of the camera to open. Not together with ``index``.
         index: Index among the cameras of ``connection_type``. Without serial and
             index the first available camera is opened.
@@ -1133,10 +1173,11 @@ def create_camera(
             spread over the CPU cores without further ado and a crashing camera
             SDK cannot take this process down. Images are still read zero-copy
             (shared memory). False runs it in this process (e.g. for a debugger),
-            which HikRobot and Daheng refuse with a ValueError: their SDKs are
-            never loaded here. None -> ``defaults.SEPARATE_PROCESS`` (True).
+            which HikRobot, Daheng and ToupTek refuse with a ValueError: their SDKs
+            are never loaded here. None -> ``defaults.SEPARATE_PROCESS`` (True).
         **vendor_options: Vendor-specific extras (Daheng: ``polarization``,
-            ``pixel_format``, ``link_throughput_mb_per_s``; Simulated: ``pixel_format``,
+            ``pixel_format``, ``link_throughput_mb_per_s``; ToupTek: ``pixel_format``;
+            Simulated: ``pixel_format``,
             ``sensor_width``, ``sensor_height``, ``frame_rate``; V4L2: ``device``,
             ``pixel_format``, ``width``, ``height``, ``frame_rate``).
 

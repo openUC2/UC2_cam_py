@@ -74,8 +74,9 @@ if (HIK_BUILD_PYTHON)
     pybind11_add_module(_hik bindings/hik_py.cpp)
     target_link_libraries(_hik PRIVATE hikcam_core)
     # The module links no camera SDK: those are only loaded in the camera
-    # processes. It just knows whether uc2_cam_worker_mvs and uc2_cam_worker_daheng
-    # were built, and if not, why ("" if they were): the package logs it on import.
+    # processes. It just knows whether uc2_cam_worker_mvs, uc2_cam_worker_daheng and
+    # uc2_cam_worker_touptek were built, and if not, why ("" if they were): the
+    # package logs it on import.
     if(HIK_HAVE_MVS)
         target_compile_definitions(_hik PRIVATE HIK_HAVE_MVS=1)
     else()
@@ -88,6 +89,12 @@ if (HIK_BUILD_PYTHON)
         target_compile_definitions(_hik PRIVATE HIK_HAVE_DAHENG=0)
     endif()
     target_compile_definitions(_hik PRIVATE "HIK_DAHENG_MISSING_REASON=\"${HIK_DAHENG_MISSING_REASON}\"")
+    if(HIK_HAVE_TOUPTEK)
+        target_compile_definitions(_hik PRIVATE HIK_HAVE_TOUPTEK=1)
+    else()
+        target_compile_definitions(_hik PRIVATE HIK_HAVE_TOUPTEK=0)
+    endif()
+    target_compile_definitions(_hik PRIVATE "HIK_TOUPTEK_MISSING_REASON=\"${HIK_TOUPTEK_MISSING_REASON}\"")
 
     # Install the extension next to the pure-Python package (see wheel.packages,
     # which maps python/uc2_cam_py -> the wheel's uc2_cam_py/ directory).
@@ -106,6 +113,11 @@ if (HIK_BUILD_PYTHON)
         set_target_properties(uc2_cam_worker_daheng PROPERTIES
             INSTALL_RPATH "$ORIGIN/_daheng/${HIKCAMTEST_DAHENG_LIB_SUBDIR}")
         install(TARGETS uc2_cam_worker_daheng DESTINATION uc2_cam_py)
+    endif()
+    if(HIK_HAVE_TOUPTEK)
+        set_target_properties(uc2_cam_worker_touptek PROPERTIES
+            INSTALL_RPATH "$ORIGIN/_touptek/${HIKCAMTEST_TOUPTEK_LIB_SUBDIR}")
+        install(TARGETS uc2_cam_worker_touptek DESTINATION uc2_cam_py)
     endif()
 
     # The SDK runtime goes into the package as uc2_cam_py/_mvs/ (the SDK's own
@@ -166,5 +178,15 @@ if (HIK_BUILD_PYTHON)
         endforeach()
         install(DIRECTORY "${HIKCAMTEST_DAHENG_ROOT}/License" DESTINATION uc2_cam_py/_daheng OPTIONAL)
         install(FILES "${HIKCAMTEST_DAHENG_ROOT}/VERSION" DESTINATION uc2_cam_py/_daheng OPTIONAL)
+    endif()
+
+    # The Toupcam SDK the same way, as uc2_cam_py/_touptek/: its one library (it
+    # needs nothing but glibc), the version and ToupTek's udev rule, to look up.
+    if(HIK_HAVE_TOUPTEK)
+        install(PROGRAMS "${HIKCAMTEST_TOUPTEK_LIB_DIR}/libtoupcam.so"
+                DESTINATION "uc2_cam_py/_touptek/${HIKCAMTEST_TOUPTEK_LIB_SUBDIR}")
+        install(FILES "${HIKCAMTEST_TOUPTEK_ROOT}/VERSION" DESTINATION uc2_cam_py/_touptek OPTIONAL)
+        install(FILES "${HIKCAMTEST_TOUPTEK_ROOT}/linux/udev/99-toupcam.rules"
+                DESTINATION uc2_cam_py/_touptek/linux/udev OPTIONAL)
     endif()
 endif()

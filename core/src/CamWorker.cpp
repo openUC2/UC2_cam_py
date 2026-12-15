@@ -18,6 +18,9 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,6 +46,55 @@ using ipc::Quantity;
 const size_t kMaxLogText = 16 * 1024;
 
 volatile sig_atomic_t g_terminate = 0;
+
+/// Ends the process if the camera is not released within the given time: an SDK
+/// that hangs must neither keep the camera (the kernel frees it with the process)
+/// nor the application waiting. Says so on the socket, if anyone listens, and on
+/// stderr, without the logging, which the hanging thread may hold.
+class ReleaseWatchdog
+{
+public:
+    ReleaseWatchdog(int sock, int limitMs) : m_thread([this, sock, limitMs] { watch(sock, limitMs); }) {}
+    ~ReleaseWatchdog()
+    {
+        {
+            std::lock_guard<std::mutex> lk(m_mtx);
+            m_done = true;
+        }
+        m_cv.notify_all();
+        m_thread.join();
+    }
+
+    ReleaseWatchdog(const ReleaseWatchdog&)            = delete;
+    ReleaseWatchdog& operator=(const ReleaseWatchdog&) = delete;
+
+private:
+    void watch(int sock, int limitMs)
+    {
+        std::unique_lock<std::mutex> lk(m_mtx);
+        if (m_cv.wait_for(lk, std::chrono::milliseconds(limitMs), [this] { return m_done; }))
+        {
+            return;
+        }
+        const std::string text = "uc2_cam_worker: releasing the camera took longer than " + std::to_string(limitMs)
+                                 + " ms (the SDK hangs?) - the camera process ends without it";
+        if (sock >= 0)
+        {
+            Message m(Kind::Event, Op::Log, 0);
+            m.putU32(static_cast<uint32_t>(LogLevel::Warning)).putStr(text);
+            ipc::sendMessage(sock, m, -1, true);
+        }
+        const std::string line = text + "\n";
+        const ssize_t written = ::write(STDERR_FILENO, line.data(), line.size());
+        (void)written;
+        ::_exit(3);
+    }
+
+    std::mutex              m_mtx;
+    std::condition_variable m_cv;
+    bool                    m_done = false;
+    std::thread             m_thread;   ///< last: started once the members above exist
+};
 
 extern "C" void onTerminate(int /*sig*/)
 {
@@ -593,9 +645,34 @@ bool Worker::handle(Message& req)
         return true;
 
     case Op::Close:
-        closeCamera();
+        // Answered once the recording is complete; the camera is released after
+        // the answer, in run(), under a time limit.
+        if (m_cam)
+        {
+            m_cam->stop();
+        }
         reply(req, [](Message&) {});
         return false;
+
+    case Op::GetKeepCooling:
+    {
+        const bool v = cam().keepCoolingOnClose();
+        reply(req, [v](Message& m) { m.putFlag(v); });
+        return true;
+    }
+
+    case Op::SetKeepCooling:
+        cam().setKeepCoolingOnClose(flag(req, "keep"));
+        reply(req, [](Message&) {});
+        return true;
+
+    case Op::PixelPitch:
+    {
+        double x = 0.0, y = 0.0;
+        const bool known = cam().getPixelPitchUm(x, y);
+        reply(req, [known, x, y](Message& m) { m.putFlag(known).putF64(x).putF64(y); });
+        return true;
+    }
 
     case Op::RecordingFile:
     {
@@ -740,6 +817,15 @@ int Worker::run()
         setLogSink(nullptr, nullptr);
         setLogLevel(LogLevel::Warning);
     }
+    // First the recording, without a time limit: complete is what stop() and
+    // Close promise (Close has stopped already, before its answer).
+    if (m_cam)
+    {
+        m_cam->stop();
+    }
+    // Then the release: cooling off (keep_cooling_on_close), device, SDK. Its
+    // messages still reach an application that closed the camera.
+    ReleaseWatchdog watchdog(applicationGone ? -1 : m_sock, ipc::kReleaseMs);
     closeCamera();
     m_cam.reset();
     m_sim = nullptr;

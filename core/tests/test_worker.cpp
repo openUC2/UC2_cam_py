@@ -723,6 +723,87 @@ TEST_CASE("the temperature travels through the camera process", "[worker][temper
     cam->close();
 }
 
+namespace {
+
+/// Collects the log lines of this process (the camera process's arrive here too).
+struct LogLines
+{
+    std::mutex               mtx;
+    std::vector<std::string> lines;
+
+    LogLines()
+    {
+        hik::setLogSink([](hik::LogLevel, const char* msg, void* ctx) {
+            LogLines* self = static_cast<LogLines*>(ctx);
+            std::lock_guard<std::mutex> lk(self->mtx);
+            self->lines.emplace_back(msg);
+        }, this);
+    }
+    ~LogLines() { hik::setLogSink(nullptr, nullptr); }
+
+    bool contains(const std::string& part)
+    {
+        std::lock_guard<std::mutex> lk(mtx);
+        return std::any_of(lines.begin(), lines.end(),
+                           [&part](const std::string& l) { return l.find(part) != std::string::npos; });
+    }
+};
+
+} // namespace
+
+TEST_CASE("keep_cooling_on_close and the pixel pitch travel through the camera process", "[worker][temperature]")
+{
+    LogLines log;
+    std::unique_ptr<RemoteCamera> cam = openSim();   // protocol 7
+    CHECK_FALSE(cam->keepCoolingOnClose());
+    REQUIRE(cam->setKeepCoolingOnClose(true));
+    CHECK(cam->keepCoolingOnClose());
+    REQUIRE(cam->setKeepCoolingOnClose(false));
+    CHECK_FALSE(cam->keepCoolingOnClose());
+    double x = 0.0, y = 0.0;
+    CHECK_FALSE(cam->getPixelPitchUm(x, y));   // a simulated sensor has no pitch
+
+    // Cooling on, flag off: the camera process switches it off on close, after
+    // its answer, and its message still arrives here.
+    REQUIRE(cam->setTemperatureSetpointC(-5.0));
+    cam->close();
+    CHECK(log.contains("switched off on close"));
+}
+
+TEST_CASE("close returns within the release limit when the camera process hangs releasing its camera", "[worker]")
+{
+    LogLines log;
+    TempDir  dir;
+    RemoteCamera cam(UC2_CAM_HANG_WORKER_PATH, "Hanging", "", "", -1, {});
+    cam.setBufferConfig(buffer(8, dir.path.string()));
+    REQUIRE(cam.start());
+    REQUIRE(eventually([&] { return cam.ring() && cam.ring()->framesWritten() >= 5; }, 5000));
+    const pid_t pid = cam.pid();
+
+    const Stopwatch sw;
+    cam.close();
+    const int64_t ms = sw.ms();
+    CHECK(ms >= hik::ipc::kReleaseMs - 500);   // it did wait for the release ...
+    CHECK(ms < hik::ipc::kReleaseMs + 2500);   // ... but not for ever
+    CHECK_FALSE(processExists(pid));
+    CHECK(log.contains("releasing the camera took longer"));
+
+    // The recording was complete before the release began: header plus whole frame records.
+    std::vector<fs::path> files;
+    for (const auto& e : fs::directory_iterator(dir.path))
+    {
+        if (e.path().extension() == ".uc2rb")
+        {
+            files.push_back(e.path());
+        }
+    }
+    REQUIRE(files.size() == 1);
+    const uint64_t size  = fs::file_size(files[0]);
+    const uint64_t frame = 64 + 400ull * 200ull * 2ull;
+    CHECK(size > 8448);
+    CHECK((size - 8448) % frame == 0);
+}
+
 TEST_CASE("the log messages of the camera process carry its source tag", "[worker]")
 {
     struct Seen

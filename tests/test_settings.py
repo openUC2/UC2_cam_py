@@ -131,6 +131,31 @@ def test_temperature_setpoint_rejects_invalid_values(sim_camera, bad, error) -> 
     assert sim_camera.temperature_setpoint_c is None   # nothing was switched on
 
 
+@pytest.mark.parametrize("separate_process", [True, False], ids=["process", "in-process"])
+@pytest.mark.parametrize("keep", [False, True])
+def test_close_switches_the_cooling_off_unless_told_otherwise(open_camera, rec_logger, keep, separate_process) -> None:
+    cam = open_camera(separate_process=separate_process)
+    if keep:
+        cam.keep_cooling_on_close = True
+    assert cam.keep_cooling_on_close is keep
+    cam.temperature_setpoint_c = -5.0
+    cam.close()
+    assert rec_logger.has("INFO", "switched off on close") is not keep
+
+
+def test_keep_cooling_on_close_takes_a_bool_only(sim_camera) -> None:
+    with pytest.raises(TypeError):
+        sim_camera.keep_cooling_on_close = 1
+    assert sim_camera.keep_cooling_on_close is False
+
+
+def test_keep_cooling_on_close_without_cooling(sim_camera, rec_logger, monkeypatch) -> None:
+    monkeypatch.setattr(type(sim_camera), "can_set_temperature", property(lambda self: False))
+    sim_camera.keep_cooling_on_close = True
+    assert rec_logger.has("WARNING", "keep_cooling_on_close cannot be set on this camera")
+    assert sim_camera.keep_cooling_on_close is None
+
+
 # ---------------------------------------------------------------------- binning
 
 def test_binning_snaps_to_the_nearest_allowed_value(camera, rec_logger) -> None:

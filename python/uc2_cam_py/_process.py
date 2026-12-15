@@ -4,10 +4,12 @@ Each camera then runs in a process of its own (a program installed next to the
 extension module): device, acquisition thread and disk writer, all SDK threads
 included. There is one program per camera SDK, so an SDK is only ever loaded by
 the processes of its own cameras: ``uc2_cam_worker`` serves the vendors without
-an SDK, ``uc2_cam_worker_mvs`` HikRobot and ``uc2_cam_worker_daheng`` Daheng.
+an SDK, ``uc2_cam_worker_mvs`` HikRobot, ``uc2_cam_worker_daheng`` Daheng and
+``uc2_cam_worker_touptek`` ToupTek.
 This process only sends settings over a socket; the images are read zero-copy
-from the ring buffer in shared memory, as with a camera in this process. The kernel spreads the camera processes over
-the CPU cores, and a crash of a camera's SDK ends only its own process.
+from the ring buffer in shared memory, as with a camera in this process. The
+kernel spreads the camera processes over the CPU cores, and a crash of a
+camera's SDK ends only its own process.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ WORKER_NAME = "uc2_cam_worker"
 SDK_WORKERS: dict[str, tuple[str, Callable[[], dict[str, str]]]] = {
     "HikRobot": ("uc2_cam_worker_mvs", _sdk_env.mvs_environment),
     "Daheng": ("uc2_cam_worker_daheng", _sdk_env.daheng_environment),
+    "ToupTek": ("uc2_cam_worker_touptek", _sdk_env.touptek_environment),
 }
 
 

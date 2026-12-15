@@ -46,6 +46,7 @@ PixelLayout pixelLayout(int64_t pf)
     case pfnc::Mono8:      return layout(1, PixelDepth::UInt8, "Mono8");
     case pfnc::Mono10:     return layout(1, PixelDepth::UInt16, "Mono10");
     case pfnc::Mono12:     return layout(1, PixelDepth::UInt16, "Mono12");
+    case pfnc::Mono14:     return layout(1, PixelDepth::UInt16, "Mono14");
     case pfnc::Mono16:     return layout(1, PixelDepth::UInt16, "Mono16");
     case pfnc::BayerGR8:   return layout(1, PixelDepth::UInt8, "BayerGR8");
     case pfnc::BayerRG8:   return layout(1, PixelDepth::UInt8, "BayerRG8");
@@ -282,6 +283,19 @@ void CameraBase::close()
     stopLocked();
     if (!m_closed)
     {
+        double setpoint = 0.0;
+        if (!m_keepCooling.load() && !m_lost.load() && canSetTemperature() && getTemperatureSetpointC(setpoint))
+        {
+            if (disableCooling())
+            {
+                INFO("CameraBase: cooling of " + m_vendor + " " + m_serial + " switched off on close "
+                     "(keep_cooling_on_close is off)");
+            }
+            else
+            {
+                WARN("CameraBase: the cooling of " + m_vendor + " " + m_serial + " could not be switched off");
+            }
+        }
         doClose();
         m_closed = true;
         DBG("CameraBase: closed " + m_vendor + " " + m_serial);
@@ -312,7 +326,7 @@ bool CameraBase::startLocked()
     {
         std::ostringstream os;
         os << "CameraBase::start: pixel format " << lay.name << " (0x" << std::hex << pf
-           << ") cannot be stored; use Mono8/10/12/16, Bayer*8/10/12/16, RGB8/BGR8 or YUV422_8";
+           << ") cannot be stored; use Mono8/10/12/14/16, Bayer*8/10/12/16, RGB8/BGR8 or YUV422_8";
         ERR(os.str());
         return false;
     }
@@ -453,6 +467,7 @@ void CameraBase::reportDeviceLost(const std::string& reason)
     // Without m_mtx: a stop() holds it while doStopStream() joins the very
     // thread that calls this. Taking the active ring away first makes the two
     // exclusive - whoever gets it ends the session, the other has nothing to do.
+    m_lost.store(true);
     RingBuffer* rb = m_active.exchange(nullptr);
     if (rb == nullptr)
     {

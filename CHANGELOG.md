@@ -45,6 +45,20 @@ in your program.
     vendor="Simulated", pixel_format="PolarMono8")` simulates such a camera.
   - `ImgData.to_rgba()` and the live window show the mean of the four channels, `channels=` selects
     one or three. The OME-TIFF export writes four channels and the pixel size of the 2x2 blocks.
+- **ToupTek cameras:** `create_camera(vendor="ToupTek")`, written for the cooled mono camera
+  MTR3CMOS09000KMA. **Not tried on a camera yet**, only with the real SDK and no camera connected.
+  - Images as the sensor delivers them, `pixel_format="Mono14"` (default, 0 to 16383 in `uint16`) or
+    `"Mono8"`; exposure, gain, ROI, binning 1 and 2, temperature and cooling.
+  - The frame rate of this model can be read, but not set. `list_cameras()` names no serial number,
+    because the SDK only tells it for an open camera: open by `index`.
+  - The vendor's Toupcam SDK is not part of this repository: put the package into `External/touptek/`
+    and run `uv run fetch_touptek`, or set `TOUPTEK_ROOT` or `HIK_TOUPTEK=AUTO|ON|OFF`. The package
+    then carries the library in `uc2_cam_py/_touptek/`, as with HikRobot and Daheng (68 MB more on
+    x86_64, 50 MB on aarch64). Without the SDK everything else works; importing logs that at INFO.
+- **`Camera.keep_cooling_on_close`:** whether the cooling stays on when the camera is closed. Default
+  `False`, see "Changed". Also for the simulated camera.
+- Pixel format `"Mono14"`, also in `ImgData.to_rgba()`.
+- `pixel_pitch_um` comes from the camera's SDK if it knows it (ToupTek), else from the model table.
 - `CameraInfo.user_name` and `CameraInfo.ip` (HikRobot, Daheng; `""` for other vendors).
 - `uc2_cam_worker_mvs --sdk-path` prints the directory of the MVS SDK that gets loaded, also
   without a camera.
@@ -54,7 +68,12 @@ in your program.
 - **One camera program per SDK:** `uc2_cam_worker_mvs` serves HikRobot cameras and searches for
   them, `uc2_cam_worker` (Simulated, V4L2) links no SDK any more. Before, the process of a
   simulated camera loaded the MVS SDK, too.
-- `vendors()` and `list_cameras()` name Daheng first, then HikRobot, Simulated and V4L2. Programs
+- **`close()` switches a running cooling off.** Before, it was left as it was. Until now this only
+  concerns the simulated camera. `cam.keep_cooling_on_close = True` keeps it on.
+- **`close()` no longer waits for an SDK that hangs while it releases the camera**, e.g. after it was
+  unplugged: the camera process then ends itself after 5 s, with a WARNING. The recording is complete
+  before that.
+- `vendors()` and `list_cameras()` name Daheng first, then HikRobot, Simulated, ToupTek and V4L2. Programs
   that take the first entry of `list_cameras()` may get another camera; filter by `info.vendor`.
 - `uv run main` (`python -m uc2_cam_py`) ends by itself, with exit code 1, when the camera is lost,
   e.g. unplugged. Before, it waited for a key.
@@ -65,7 +84,7 @@ in your program.
 - `list_cameras()` searches HikRobot cameras in a process that ends again afterwards: 130 ms
   instead of 100 ms. A search that hangs ends after 30 s with a WARNING.
 - C++: the MVS SDK is in a library of its own, `hikcam_mvs` (`MvsCamera`, `MvsError`, `HikCamera`);
-  `hikcam_core` is free of it. The protocol between application and camera process is version 6.
+  `hikcam_core` is free of it. The protocol between application and camera process is version 7.
 
 ### Removed
 

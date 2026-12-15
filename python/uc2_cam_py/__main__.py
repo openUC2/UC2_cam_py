@@ -14,6 +14,7 @@ import logging
 import select
 import sys
 import threading
+from typing import Any
 
 import uc2_cam_py
 
@@ -80,9 +81,18 @@ def main() -> int:
     if info is None:
         return 0
 
-    # A webcam by its path: one webcam often shows up as two devices (colour and
-    # infrared) with the same serial number.
-    which = {"serial": info.serial} if info.device is None else {"device": info.device}
+    which: dict[str, Any]
+    if info.device is not None:
+        # A webcam by its path: one webcam often shows up as two devices (colour and
+        # infrared) with the same serial number.
+        which = {"device": info.device}
+    elif info.serial:
+        which = {"serial": info.serial}
+    else:   # ToupTek: the search finds no serial numbers
+        same = [c for c in cameras if (c.vendor, c.connection_type) == (info.vendor, info.connection_type)]
+        # By identity: two cameras of one model are equal here.
+        index = next(i for i, c in enumerate(same) if c is info)
+        which = {"connection_type": info.connection_type or None, "index": index}
     try:
         cam = uc2_cam_py.create_camera(
             vendor=info.vendor,

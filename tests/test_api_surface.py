@@ -20,7 +20,7 @@ READ_ONLY = [
     "can_set_temperature", "range_temperature_setpoint_c", "temperature_c", "is_temperature_reached",
 ]
 SETTINGS = ["exposure_time_ms", "frame_rate_per_sec", "gain_db", "binning", "trigger", "roi",
-            "temperature_setpoint_c"]
+            "temperature_setpoint_c", "keep_cooling_on_close"]
 METHODS = [
     "get_last_image", "wait_for_image", "set_image_callback", "get_image", "get_image_info",
     "start", "stop", "close",
@@ -115,3 +115,4 @@ def test_all_exports_exist() -> None:
     assert "Simulated" in uc2_cam_py.vendors()
     assert ("HikRobot" in uc2_cam_py.vendors()) == uc2_cam_py._hik.HAVE_MVS   # needs the MVS SDK
     assert ("Daheng" in uc2_cam_py.vendors()) == uc2_cam_py._hik.HAVE_DAHENG  # needs the Galaxy SDK
+    assert ("ToupTek" in uc2_cam_py.vendors()) == uc2_cam_py._hik.HAVE_TOUPTEK  # needs the Toupcam SDK

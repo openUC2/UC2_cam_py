@@ -87,6 +87,27 @@ def test_opens_a_webcam_by_its_device_because_serial_numbers_repeat(answers, mon
     assert opened[0].get("serial") is None    # would be ambiguous
 
 
+def test_opens_a_camera_without_a_serial_number_by_its_index(answers, monkeypatch) -> None:
+    """The search finds no serial numbers of ToupTek cameras; the index counts per vendor and connection."""
+    def info(vendor: str, serial: str, connection_type: str = "USB3") -> uc2_cam_py.CameraInfo:
+        return uc2_cam_py.CameraInfo(vendor, "Same model", serial, connection_type)
+
+    found = [info("Daheng", "1"), info("ToupTek", "", "USB2"), info("ToupTek", ""), info("ToupTek", "")]
+    opened = []
+    create = uc2_cam_py.create_camera
+
+    def fake_create(**kwargs):
+        opened.append(kwargs)
+        return create(vendor="Simulated", store_image_data=False)
+
+    monkeypatch.setattr(uc2_cam_py, "list_cameras", lambda: found)
+    monkeypatch.setattr(uc2_cam_py, "create_camera", fake_create)
+    answers += ["3", ""]
+    assert cli.main() == 0
+    which = {k: opened[0].get(k) for k in ("vendor", "connection_type", "index", "serial")}
+    assert which == {"vendor": "ToupTek", "connection_type": "USB3", "index": 1, "serial": None}
+
+
 def _run_in_a_terminal(stop: Callable[[int, int], None]) -> tuple[int, str]:
     """Show the simulated camera with the real program, then stop(pid, terminal); (exit code, output).
 

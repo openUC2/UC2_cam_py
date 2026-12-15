@@ -109,7 +109,8 @@ def test_without_the_mvs_sdk_the_other_vendors_stay_available(monkeypatch, rec_l
     """A build without the MVS SDK (pretended here, so it runs in every build); only HikRobot needs it."""
     monkeypatch.setattr(uc2_cam_py._hik, "HAVE_MVS", False)
     monkeypatch.setattr(uc2_cam_py._hik, "MVS_MISSING_REASON", "/opt/MVS/include/MvCameraControl.h is missing")
-    others = (["Daheng"] * uc2_cam_py._hik.HAVE_DAHENG + ["Simulated"] + ["V4L2"] * uc2_cam_py._hik.HAVE_V4L2)
+    others = (["Daheng"] * uc2_cam_py._hik.HAVE_DAHENG + ["Simulated"] + ["ToupTek"] * uc2_cam_py._hik.HAVE_TOUPTEK
+              + ["V4L2"] * uc2_cam_py._hik.HAVE_V4L2)
     assert uc2_cam_py.vendors() == others
     listed = [c.vendor for c in uc2_cam_py.list_cameras()]
     assert "HikRobot" not in listed and "Simulated" in listed
@@ -153,7 +154,7 @@ def test_list_cameras_skips_a_vendor_whose_search_fails(monkeypatch, caplog) -> 
 
     monkeypatch.setattr(uc2_cam_py.HikRobotCamera, "_discover", classmethod(fail))
     listed = [c.vendor for c in uc2_cam_py.list_cameras()]
-    assert "HikRobot" not in listed and "Simulated" in listed   # Daheng cameras and webcams may be there, too
+    assert "HikRobot" not in listed and "Simulated" in listed   # other cameras may be there, too
     assert "Searching HikRobot cameras failed: SDK not initialised" in caplog.text
 
 

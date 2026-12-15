@@ -146,6 +146,13 @@ def test_two_dimensional_data_counts_as_one_channel() -> None:
 # --------------------------------------------------------------- formats and channels
 
 
+@pytest.mark.parametrize("pixel_format, maximum", [("Mono10", 1023), ("Mono12", 4095), ("Mono14", 16383)])
+def test_the_highest_value_of_a_format_is_white(pixel_format, maximum) -> None:
+    data = np.full((4, 4, 1), maximum, np.uint16)
+    assert (_img(data, _FakeHandle(pixel_format)).to_rgba()[..., 0] == 255).all()
+    assert (_img(data // 2, _FakeHandle(pixel_format)).to_rgba()[..., 0] == 127).all()
+
+
 def test_pixel_format_of_the_session_sets_the_range() -> None:
     data = np.full((4, 4, 1), 4095, np.uint16)
     assert (_img(data, _FakeHandle("Mono12")).to_rgba()[..., 0] == 255).all()

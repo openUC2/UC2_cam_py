@@ -161,6 +161,12 @@ set(HIK_MVS_MISSING_REASON "${_mvs_reason}" CACHE INTERNAL "Why the build has no
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/DahengSdk.cmake")
 
 # ---------------------------------------------------------------------------
+# Locate the ToupTek Toupcam SDK - optional as well, set up the same way:
+# HIK_TOUPTEK=AUTO|ON|OFF and TOUPTEK_ROOT; the result is HIK_HAVE_TOUPTEK.
+# ---------------------------------------------------------------------------
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/ToupTekSdk.cmake")
+
+# ---------------------------------------------------------------------------
 # V4L2 cameras (USB webcams): Linux only, and no library - just the kernel's
 # own header (package linux-libc-dev / kernel-headers).
 #
@@ -219,7 +225,8 @@ find_package(Threads REQUIRED)
 # No vendor SDK in here, on purpose: whatever links this library (the Python
 # module above all) must load and run without one. Each SDK gets a library and a
 # camera process program of its own: hikcam_mvs and uc2_cam_worker_mvs for
-# HikRobot, hikcam_daheng and uc2_cam_worker_daheng for Daheng.
+# HikRobot, hikcam_daheng and uc2_cam_worker_daheng for Daheng, hikcam_touptek
+# and uc2_cam_worker_touptek for ToupTek.
 # ---------------------------------------------------------------------------
 set(HIK_CAM_CORE_TARGET_NAME "hikcam_core")
 
@@ -350,9 +357,33 @@ if(HIK_HAVE_DAHENG)
 endif()
 
 # ---------------------------------------------------------------------------
+# ToupTek cameras: everything that talks to the Toupcam SDK (toupcam.h). Only the
+# camera process uc2_cam_worker_touptek and its tests link this library.
+# ---------------------------------------------------------------------------
+if(HIK_HAVE_TOUPTEK)
+    add_library(hikcam_touptek STATIC
+        src/ToupcamDevice.cpp
+        src/ToupcamError.cpp
+        src/ToupTekCamera.cpp)
+    set_target_properties(hikcam_touptek PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(hikcam_touptek PUBLIC
+        ${HIK_CAM_CORE_TARGET_NAME}
+        hik_toupcam_sdk
+        ${CMAKE_DL_LIBS})
+    # DT_RPATH, as for the other SDKs: it comes before LD_LIBRARY_PATH, so neither
+    # that nor a libtoupcam.so of ToupTek's own software in the system takes the
+    # place of the SDK this was built against.
+    target_link_options(hikcam_touptek INTERFACE "LINKER:--disable-new-dtags")
+    if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(hikcam_touptek PRIVATE -Wall -Wextra)
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # The camera processes (one per camera, started by RemoteCamera), one program
 # per SDK: uc2_cam_worker serves the cameras without an SDK (Simulated, V4L2),
-# uc2_cam_worker_mvs those of HikRobot, uc2_cam_worker_daheng those of Daheng.
+# uc2_cam_worker_mvs those of HikRobot, uc2_cam_worker_daheng those of Daheng,
+# uc2_cam_worker_touptek those of ToupTek.
 # So an SDK that is missing or crashes only affects its own cameras, and no two
 # SDKs ever meet in one process. Built in both configuration paths, so the C++
 # tests can start them; the top-level project installs them next to the Python
@@ -372,6 +403,12 @@ if(HIK_HAVE_DAHENG)
     target_link_libraries(uc2_cam_worker_daheng PRIVATE hikcam_daheng)
     set_target_properties(uc2_cam_worker_daheng PROPERTIES BUILD_RPATH "${DAHENG_LIB_DIR}")
     list(APPEND _hik_workers uc2_cam_worker_daheng)
+endif()
+if(HIK_HAVE_TOUPTEK)
+    add_executable(uc2_cam_worker_touptek worker/uc2_cam_worker_touptek.cpp)
+    target_link_libraries(uc2_cam_worker_touptek PRIVATE hikcam_touptek)
+    set_target_properties(uc2_cam_worker_touptek PROPERTIES BUILD_RPATH "${TOUPTEK_LIB_DIR}")
+    list(APPEND _hik_workers uc2_cam_worker_touptek)
 endif()
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     foreach(_worker IN LISTS _hik_workers)

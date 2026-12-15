@@ -18,6 +18,43 @@ STATUS.md, CLAUDE.md und FableEval.md sind lokale Notizen und nicht in Git.
 
 ## Hoch
 
+### ToupTek am Gerät prüfen (MTR3CMOS09000KMA)
+
+**Aufgenommen:** 2026-12-15 · **Dringlichkeit:** Hoch, sobald die Kamera da ist · **Quelle:** Plan ToupTek, §9
+
+Der Vendor ToupTek ist seit 2026-12-15 eingebaut, aber noch an keiner Kamera gelaufen. Die Tests mit Kamera gibt es
+schon, sie überspringen sich bis dahin: `uv run py_tests -m hardware -k touptek` und
+`uv run c_tests -R "ToupTek camera"`.
+
+Ohne Kamera und ohne Fake-SDK nicht prüfbar:
+- **Bilder:** Kommen sie bitgenau und rechtsbündig an (Mono14, `OPTION_ZERO_PADDING`)?
+- **Binning-Stufen:** summiert oder gemittelt, Lage des Ausschnitts (1488 × 1500 statt 1496 × 1500), ROI-Raster.
+- **ROI und Binning** während der Aufnahme.
+- **Bildrate setzen geht bei der MTR3 noch nicht** (`can_set_frame_rate` ist `False`, Abweichung vom Plan). Sie hat kein
+  `PRECISE_FRAMERATE`, und für `OPTION_FRAMERATE` nennt das SDK weder Einheit noch Bereich; setzen lässt es sich nur bei
+  stehender Aufnahme. Erst am Gerät messen, dann freischalten.
+- **Bildrate lesen:** Stimmt `Toupcam_get_FrameRate` mit den Zeitstempeln im Ring überein? Höchstrate mit Mono8 und
+  Mono14, Verluste, Rolle des DDR-Puffers.
+- **Belichtung und Gain:** Bereiche, Wirkung von 100 % als 0 dB; die Automatik darf den Gain nicht ändern
+  (`OPTION_AUTOEXP_POLICY` = 0). Läuft sie schon nach dem Öffnen? Das Handbuch sagt es nicht.
+- **Seriennummer:** Öffnen mit `"sn:<Seriennummer>"`. Die Suche nennt keine; prüfen, ob ein Öffnen nur zum Lesen
+  eine laufende Kamera stört oder die Kühlung einschaltet.
+- **Abziehen:**
+  - ERROR und Ende der Aufnahme.
+  - **Wie lange `Toupcam_Stop`/`Toupcam_Close` danach brauchen.** Hängt Close, beendet sich der Kamera-Prozess nach 5 s
+    selbst. Hängt schon Stop, greift nur die Frist von 30 s.
+  - Wieder öffnen ohne Neustart.
+- **Lange Belichtung (z. B. 60 s):** Dauer von `stop()`/`close()`, und ob Getter in der Frist von 5 s antworten.
+- **TEC:**
+  - Zustand nach dem Öffnen: `OPTION_TEC` steht im SDK auf 1, kühlt die Kamera also sofort?
+  - Zielbereich, Toleranz für `is_temperature_reached`.
+  - `keep_cooling_on_close` in beiden Werten; was das SDK beim Schließen selbst tut.
+- **Suche:** `list_cameras()` während einer Aufnahme; ohne udev-Regel.
+- **udev:** Die Modelltabelle führt die MTR3 unter der USB-Hersteller-ID 0547. Die Regel aus dem SDK trifft auch 04b4,
+  also jedes Cypress-Gerät, und lässt sich dann auf 0547 beschränken.
+- **Pi 5:** Laden mit 16-KB-Seiten, usbfs-Speicher, Bildrate (ARM-Checkliste).
+- **Danach:** README „Tested hardware“ ergänzen.
+
 ### Daheng auf dem Raspberry Pi 5: SDK lädt nicht mit dem Standardkernel
 
 **Aufgenommen:** 2026-12-14 · **Dringlichkeit:** Hoch · **Quelle:** STATUS-Eintrag „Daheng-Kameras
@@ -49,7 +86,7 @@ dem damaligen Plan (Abschnitt B2) hierher übernommen und mit dem Code von
 2.6.0 abgeglichen; maßgeblich ist dieser Eintrag. 3.0.0 hat daran nichts geändert.
 
 - **Ziel:** Gain, Helligkeit, Kontrast, Weißabgleich, Fokus usw. einer Webcam aus Python lesen
-  und setzen. **Nächstes IPC-Protokoll** (heute 6, seit 2026-12-14 mit der Suche). Die Versionsnummer
+  und setzen. **Nächstes IPC-Protokoll** (heute 7, seit 2026-12-15 mit `keep_cooling_on_close`). Die Versionsnummer
   hängt davon ab, ob Daheng vorher kommt.
 - **Entschieden (Nutzer):** Die Regler laufen in Geräteeinheiten über eine eigene API, nicht über
   `gain_db`.
@@ -78,6 +115,15 @@ dem damaligen Plan (Abschnitt B2) hierher übernommen und mit dem Code von
   - Was macht `set_control()` bei unbekanntem Namen, bei Werten außerhalb des Bereichs und bei
     gerade inaktiven Reglern (z. B. Weißabgleich bei laufender Automatik)?
   - Kommen die Regler ins Settings-JSON der Session?
+- **Mit T2 zusammenlegen (2026-12-15):** Die API soll auch die ToupTek-Regler tragen (Mittel, „ToupTek-Regler
+  (T2)“). Dafür braucht sie neben Zahl und Bool auch:
+  - Aufzählungen,
+  - reine Lesewerte,
+  - Einheiten,
+  - die Angabe „braucht Neustart“,
+  - Befehle ohne Wert (z. B. Dunkelbild aufnehmen) und
+  - Regler, die nur in einem bestimmten Modus wirken.
+  Es wird das IPC-Protokoll 8; 7 ist seit 2026-12-15 vergeben.
 
 ### Eine überschrittene Antwortfrist beendet auch einen gesunden Kamera-Prozess
 
@@ -113,10 +159,68 @@ FableEval.md §4, Befund 1
   - **Einwand des Nutzers:** Eine Writeback-Begrenzung könnte das Auslesen der Kamera bremsen.
     Das soll vor einer Entscheidung geklärt werden. Unter `Overwrite` wartet der Producer nie auf
     den Writer, unter `Wait` schon. Zu messen sind Speicherbandbreite und CPU auf dem Pi.
+- **Lange Belichtungen (2026-12-15, ToupTek):** Eine gekühlte Schwachlichtkamera belichtet oft länger als die Fristen
+  (5 s / 30 s). Wartet das SDK bei `stop()` oder bei einem Getter auf das Ende der Belichtung, beendet die Frist einen
+  gesunden Kamera-Prozess.
+  - **Erledigt am 2026-12-15 für das Freigeben:** `close()` antwortet, sobald die Aufnahme beendet und gespeichert ist.
+    Hängt danach das Freigeben der Kamera, beendet sich der Kamera-Prozess nach 5 s selbst.
+  - **Offen:** die Fristen an die Belichtungszeit binden, für `stop()` und die Getter.
 
 ---
 
 ## Mittel
+
+### ToupTek-Regler (T2)
+
+**Aufgenommen:** 2026-12-15 (geplant seit 2026-12-14) · **Dringlichkeit:** Mittel · **Quelle:** Plan ToupTek, T2;
+Entscheidungen des Nutzers vom 2026-12-14 und 2026-12-15
+
+- **Ziel:** kameraspezifische Einstellungen über die allgemeine Regler-API, zusammengelegt mit V4L2-B2 (Hoch).
+  **Die Auswahl trifft der Nutzer.**
+- **Schon über die Schnittstelle abgedeckt, nicht T2:**
+  - Belichtung, Gain, Bildrate, ROI, Hardware-Binning.
+  - Sensortemperatur, Zieltemperatur, Kühlung ein/aus und `keep_cooling_on_close` (umgesetzt am 2026-12-15).
+- **Spalte „MTR3“:** laut Modelltabelle des SDK (`0547:141e`, ohne Kamera gelesen). „Gerät“ heißt, das zeigt erst die Kamera.
+
+| Gruppe | Regler | SDK | Werte | MTR3 |
+|---|---|---|---|---|
+| Kühlung | Lüfter | `OPTION_FAN` | 0 aus, 1 … max, −1 Standard | ja, nur aus/an |
+| | TEC-Spannung (lesen) | `OPTION_TEC_VOLTAGE` | 0,1 V | Gerät |
+| | Grenze der TEC-Spannung | `OPTION_TEC_VOLTAGE_MAX`, `…_MAX_RANGE` | 0,1 V | Gerät |
+| | Heizung gegen Beschlag | `OPTION_HEAT`, `OPTION_HEAT_MAX` | 0 … max | ja |
+| | Stromsparmodus | `OPTION_LOW_POWERCONSUMPTION` | 0/1 | Gerät |
+| Sensor | Conversion Gain | `OPTION_CG` | 0 LCG, 1 HCG (2 HDR nur mit Flag `CGHDR`) | LCG/HCG |
+| | Black Level | `OPTION_BLACKLEVEL`, `OPTION_BLACKLEVEL_AUTOADJUST` | 0 … 31·2^(Bit−8), bei 14 Bit 0 … 1984 | ja |
+| | Low Noise (weniger Rauschen, niedrigere Bildrate) | `OPTION_LOW_NOISE` | 0/1 | ja |
+| | High Full Well | `OPTION_HIGH_FULLWELL` | 0/1 | nein |
+| | Auslesemodus | `OPTION_READOUT_MODE` | IWR/ITR | Gerät |
+| | Global Reset | `OPTION_GLOBAL_RESET_MODE` | 0/1 | Gerät (Rolling Shutter) |
+| | Digitales Binning (im SDK, CPU) | `OPTION_BINNING` | 2 … 8; Summe mit/ohne Sättigung, Mittel. Neustart | ja |
+| | **Defektpixel-Korrektur** | `OPTION_DEFECT_PIXEL` | 0/1, **Standard an** (Nutzer, 2026-12-15) | ja |
+| Korrekturen, nur mit `OPTION_RAW = −1` | Flat Field | `OPTION_FFC`, `Toupcam_FfcOnce`, `…Import` | an/aus/zurück, Mittelung 1 … 255 | Gerät |
+| | Dunkelbild (für lange Belichtungen) | `OPTION_DFC`, `Toupcam_DfcOnce`, `…Import` | ebenso | Gerät |
+| | Festmusterrauschen | `OPTION_FPNC`, `Toupcam_FpncOnce` | | Gerät |
+| Übertragung, Geometrie | Geschwindigkeitsstufe | `put_Speed` | 0 … max | 0 … 2 |
+| | Bandbreite | `OPTION_BANDWIDTH` | 1 … 100 % | nein (kein `PRECISE_FRAMERATE`) |
+| | Spiegeln | `put_HFlip`/`put_VFlip`, `OPTION_UPSIDE_DOWN` | 0/1 | Gerät |
+| | Drehen | `OPTION_ROTATE` | 0/90/180/270, Neustart | Gerät |
+| | Testbild | `OPTION_TESTPATTERN` | | Gerät |
+| | Puffer | `OPTION_FRONTEND_DEQUE_LENGTH` (2 … 1024, Standard 4), `OPTION_DDR_DEPTH`, `OPTION_FLUSH` | | DDR ja |
+| Belichtungsautomatik (niedrig) | Ziel, Bereich, AE-ROI, Policy, Dämpfung | `put_AutoExpoTarget`, `put_AutoExpoRange`, `put_AEAuxRect`, `OPTION_AUTOEXP_POLICY`, `…_THRESHOLD`, `OPTION_AUTOEXPOSURE_PERCENT`, `…_EXPOTIME_DAMP`, `…_GAIN_DAMP`, `OPTION_OVEREXP_POLICY` | | ja |
+| Nur lesen | Diagnose | `OPTION_NUMBER_DROP_FRAME` (geht schon in T1 ins Verlust-Log), `OPTION_FRONTEND_DEQUE_CURRENT`, `OPTION_UPTIME`, `OPTION_LINE_TIME`; Firmware- und Hardware-Version (T1: Log beim Öffnen) | | ja |
+
+- **Hinweise:**
+  - Die Korrekturen (FFC, DFC, FPNC) wirken nur mit `OPTION_RAW = −1`. Das weicht von „immer roh“ ab und braucht eine
+    eigene Entscheidung.
+  - `Toupcam_DfcOnce` usw. sind Befehle ohne Wert, `…Import` erwartet einen Dateipfad.
+- **Gehört zu T3 (Trigger), nicht hierher:** `OPTION_TRIGGER`, `Toupcam_Trigger`, `Toupcam_IoControl`,
+  `OPTION_EXPOSURE_PRE/POST_DELAY`, `OPTION_TRIGGER_CANCEL_MODE`, `OPTION_TIMED_TRIGGER_*`, `OPTION_AUTOEXPO_TRIGGER`,
+  Hardware-Ereignisse.
+- **Nicht geplant:**
+  - Nur im ISP-Modus, also gegen „immer roh“: Weißabgleich, `OPTION_CURVE`/`LINEAR`, Kontrast, Sättigung,
+    `OPTION_DEMOSAIC`, `OPTION_DENOISE`, `OPTION_SHARPENING`.
+  - Nur bei bestimmten Modellen; die MTR3 hat keines davon: Lichtquelle, Filterrad, Fokussierer, Rücklicht, LED,
+    mechanischer Verschluss.
 
 ### Daheng: noch nicht geprüft oder bewusst offen
 
@@ -309,6 +413,13 @@ FableEval.md §4, Befund 6, `Todos.md` („CPU-Affinität“)
 Schnittstellen-Doku §11, `Todos.md` („Triggering“)
 
 - Die Kamera läuft immer freilaufend; `can_set_trigger` ist nur vorbereitet.
+- **T3 (2026-12-15, aus dem ToupTek-Plan):** Herstellerübergreifend `trigger` statt Platzhalter: Software- und externer
+  Trigger, Quelle, Flanke, Verzögerung, Strobe/Ausgang. **Die Schnittstelle legt der Nutzer fest.**
+  - **ToupTek:** `OPTION_TRIGGER` (Video, Software, extern, beides, selbst), `Toupcam_Trigger`, `Toupcam_IoControl`,
+    Verzögerungen, Hardware-Ereignisse (Belichtung Start/Ende).
+  - **Die MTR3CMOS09000KMA kann nur Software-Trigger:** kein externer Trigger, keine I/O-Leitungen, aber
+    Hardware-Ereignisse.
+  - **HikRobot und Daheng:** `TriggerMode`/`TriggerSource`. Daheng setzt beim Öffnen alle Trigger aus.
 
 ### Das X11-Fenster kann beim Öffnen hängen
 
@@ -323,6 +434,16 @@ STATUS §11.3, P2), FableEval.md Befund 8
 ---
 
 ## Niedrig
+
+### Ohne MVS-SDK meldet der Import einen ERROR
+
+**Aufgenommen:** 2026-12-15 · **Dringlichkeit:** Niedrig · **Quelle:** Prüfung des ToupTek-Plans gegen die Vorgabe
+des Nutzers vom 2026-12-15
+
+- **Vorgabe:** Fehlende Kameras oder SDKs führen nicht zu Fehlern.
+- **Heute:** Fehlt das MVS-SDK, loggt `import uc2_cam_py` einen ERROR (`__init__.py`, seit 2026-10-27 so gewollt, als
+  HikRobot der einzige Hersteller mit SDK war). Bei Daheng und ToupTek ist es INFO.
+- **Zu entscheiden:** HikRobot ebenfalls auf INFO setzen? Das betrifft auch `test_hik.py` und die Schnittstellen-Doku.
 
 ### `to_rgba`: Parameter `out=` zum Wiederverwenden eines Puffers
 
@@ -455,6 +576,8 @@ Schnittstellen-Doku §11
   ein Feld im Frame-Header (Dateiformat). Am 2026-12-02 bewusst nicht in `time_before_ns` gelegt:
   §7.3 der Schnittstelle und die Kopierzeit von `CharacterizePerformance.py` hängen daran.
 - `lost_packets` ist nicht mehr nach außen sichtbar.
+- **ToupTek (2026-12-15):** `ToupcamFrameInfoV3` liefert je Bild Sequenznummer und Zeitstempel (µs), je nach Modell auch
+  Belichtung, Gain und Black Level. Das gehört in dasselbe neue Feld im Frame-Header (Layout-Version 3).
 
 ### Temperatur je Bild im Frame-Header
 
@@ -495,7 +618,7 @@ Punkt 2
   `destroy` ist die Stelle für den Capsule-Destruktor.
 - Eine Implementierung gibt es noch nicht.
 
-### Lizenz: `LICENSE` fehlt, Weitergabe der HikRobot- und Daheng-Bibliotheken ungeklärt
+### Lizenz: `LICENSE` fehlt, Weitergabe der HikRobot-, Daheng- und ToupTek-Bibliotheken ungeklärt
 
 **Aufgenommen:** 2026-09-03 · **Dringlichkeit:** Niedrig · **Quelle:** Review 2026-09-03 (bisher
 STATUS §11.3, P4), FableEval.md §5, `Todos.md`
@@ -503,10 +626,12 @@ STATUS §11.3, P4), FableEval.md §5, `Todos.md`
 - `pyproject.toml` nennt MIT, eine `LICENSE`-Datei fehlt. Soll es MIT bleiben?
 - Vor dem Veröffentlichen von Wheels klären, ob HikRobot die Weitergabe der Bibliotheken in
   `uc2_cam_py/_mvs` erlaubt, und Daheng die der Bibliotheken in `uc2_cam_py/_daheng`.
+- **ToupTek (2026-12-15):** `libtoupcam.so` kommt wie die anderen nach `uc2_cam_py/_touptek` (Entscheidung des Nutzers).
+  Das SDK enthält keine Lizenzdatei, die Weitergabe ist also ebenso zu klären.
 
 ### Keine CI
 
 **Aufgenommen:** 2026-09-03 · **Dringlichkeit:** Niedrig · **Quelle:** Review 2026-09-03 (bisher
 STATUS §11.3, P4), FableEval §7 Empfehlung 4
 
-- Es gibt kein `.github/`. Alle Tests laufen nur lokal (Stand 2026-12-14: 223 C++- und 725 Python-Tests).
+- Es gibt kein `.github/`. Alle Tests laufen nur lokal (Stand 2026-12-15: 244 C++- und 795 Python-Tests).

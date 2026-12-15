@@ -2,8 +2,8 @@
 
 Most interface tests run through the ``camera`` fixture: the simulated camera
 in its own process (the default) and in this process (``separate_process=False``),
-once more as a polarization camera with four channels, a HikRobot and a Daheng
-camera in their own process (Daheng also with the raw mosaic), and a V4L2 webcam
+once more as a polarization camera with four channels, a HikRobot, a Daheng and a
+ToupTek camera in their own process (Daheng also with the raw mosaic), and a V4L2 webcam
 in both, only with a connected camera (marked ``hardware``, the webcam also
 ``v4l2``; skipped otherwise). The webcam is ``UC2_V4L2_DEVICE``, else the first one found. Run:
 
@@ -84,6 +84,11 @@ def daheng_cameras() -> list[uc2_cam_py.CameraInfo]:
     return [c for c in uc2_cam_py.list_cameras() if c.vendor == "Daheng"]
 
 
+def touptek_cameras() -> list[uc2_cam_py.CameraInfo]:
+    """The connected ToupTek cameras, in the order of ``create_camera(index=...)``."""
+    return [c for c in uc2_cam_py.list_cameras() if c.vendor == "ToupTek"]
+
+
 def channels_of(camera: uc2_cam_py.Camera) -> int:
     """Samples per pixel of the camera's images: 2 for raw YUV 4:2:2, 3 for RGB/BGR, 4 for the
     channels of a polarization camera, else 1."""
@@ -153,15 +158,26 @@ def _open_daheng(logger: RecordingLogger, recording_dir: Path, start_on_init: bo
         pytest.skip("no Daheng camera connected")
     if "polarization" in kwargs and not any(c.model.endswith("POL") for c in found):
         pytest.skip("no Daheng polarization camera connected")
-    cam = _open("Daheng", logger, recording_dir, **kwargs)
+    return _with_defined_settings(_open("Daheng", logger, recording_dir, **kwargs), logger, start_on_init)
+
+
+def _open_touptek(logger: RecordingLogger, recording_dir: Path, start_on_init: bool = False,
+                  **kwargs) -> uc2_cam_py.Camera:
+    if not touptek_cameras():
+        pytest.skip("no ToupTek camera connected")
+    return _with_defined_settings(_open("ToupTek", logger, recording_dir, **kwargs), logger, start_on_init)
+
+
+def _with_defined_settings(cam: uc2_cam_py.Camera, logger: RecordingLogger, start: bool) -> uc2_cam_py.Camera:
     cam.roi = None
     if cam.can_set_binning:
         cam.binning = 1
     cam.exposure_time_ms = 5.0
     cam.gain_db = 0.0
-    cam.frame_rate_per_sec = None
+    if cam.can_set_frame_rate:
+        cam.frame_rate_per_sec = None
     logger.clear()
-    if start_on_init:
+    if start:
         cam.start()
     return cam
 
@@ -174,8 +190,9 @@ def open_camera(rec_logger: RecordingLogger, recording_dir: Path):
     def factory(vendor: str = "Simulated", **kwargs) -> uc2_cam_py.Camera:
         if vendor == "HikRobot" and not hik_camera_connected():
             pytest.skip("no HikRobot camera connected")
-        if vendor == "Daheng":
-            cam = _open_daheng(rec_logger, recording_dir, **kwargs)
+        if vendor in ("Daheng", "ToupTek"):
+            opener = _open_daheng if vendor == "Daheng" else _open_touptek
+            cam = opener(rec_logger, recording_dir, **kwargs)
             opened.append(cam)
             return cam
         if vendor == "V4L2" and "device" not in kwargs and "serial" not in kwargs and "index" not in kwargs:
@@ -205,6 +222,7 @@ def sim_camera(open_camera) -> uc2_cam_py.Camera:
         pytest.param(("HikRobot", {}), id="HikRobot", marks=pytest.mark.hardware),
         pytest.param(("Daheng", {}), id="Daheng", marks=pytest.mark.hardware),
         pytest.param(("Daheng", {"polarization": "mosaic"}), id="Daheng-mosaic", marks=pytest.mark.hardware),
+        pytest.param(("ToupTek", {}), id="ToupTek", marks=pytest.mark.hardware),
         pytest.param(("V4L2", {}), id="V4L2", marks=[pytest.mark.hardware, pytest.mark.v4l2]),
         pytest.param(("V4L2", {"separate_process": False}), id="V4L2-in-process",
                      marks=[pytest.mark.hardware, pytest.mark.v4l2]),
