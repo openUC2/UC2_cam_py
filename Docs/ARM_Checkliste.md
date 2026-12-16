@@ -45,9 +45,10 @@ od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current   # 5000
     prüfen.
 - **Seitengröße:**
   - Der Standard-Kernel des Pi 5 (`kernel_2712.img`) nutzt 16-KB-Seiten, `kernel8.img` 4-KB-Seiten.
-  - Bauen und Testen funktionieren mit beiden. Nur TSan und valgrind brauchen 4 KB (§8,
+  - Bauen und Testen funktionieren mit beiden, außer TSan und valgrind: Sie brauchen 4 KB (§8,
     [Tooling.md §7](Tooling.md#7-raspberry-pi-5)).
-  - **Daheng-Kameras brauchen 4 KB**, siehe §9.1.
+  - **Mit Galaxy-SDK (Daheng) braucht es 4 KB**, schon für `uv run c_tests` (§5) und für die Kamera
+    selbst (§9.1).
   - Den Wert für die Ergebnistabelle notieren.
 - **Sonst:** `armhf` bei `dpkg` heißt 32-Bit-Userland, auch wenn der Kernel 64-Bit ist. Das wird
   nicht unterstützt: Raspberry Pi OS **64-Bit** installieren.
@@ -101,7 +102,8 @@ ToupTek weg, und umgekehrt.
 - **Hinweis zur Seitengröße:**
   - **MVS:** Die aarch64-Bibliotheken des SDK 5.1.1 sind auf 64 KiB ausgerichtet. Sie laden damit
     auch mit 16-KB-Seiten; am PC ist das mit `readelf -lW` für alle 27 Bibliotheken geprüft.
-  - **Galaxy:** `liblog4cplus_gx.so` passt nur zu 4-KB-Seiten (§9.1). Bauen geht trotzdem.
+  - **Galaxy:** `liblog4cplus_gx.so` passt nur zu 4-KB-Seiten (§9.1). Das Python-Paket (§4) baut
+    trotzdem, `uv run c_tests` nicht (§5).
   - **Toupcam:** `libtoupcam.so` passt auch zu 16-KB-Seiten; am PC aus der Datei geprüft.
 - **Sonst:**
   - Meldet `fetch_mvs`, es gebe kein Paket: Der Dateiname muss unverändert
@@ -131,17 +133,50 @@ uv run python -c "import uc2_cam_py as u; print(u.__version__, u._hik.HAVE_MVS, 
 ## 5. C++-Build und Tests (Debug)
 
 ```bash
+getconf PAGESIZE                # mit Galaxy-SDK (Daheng): muss 4096 sein, siehe unten
 uv run c_tests
 ```
+
+**Mit Galaxy-SDK braucht `c_tests` auf dem Pi 5 den 4-KB-Kernel.**
+- Mit dem Standardkernel (16-KB-Seiten) bricht schon der Build ab:
+
+  ```
+  FAILED: core/tests/hikcam_daheng_tests …
+  …/hikcam_daheng_tests: error while loading shared libraries: liblog4cplus_gx.so: ELF load command address/offset not page-aligned
+  CMake Error at …/CatchAddTests.cmake:70 (message): Error running test executable
+  ```
+
+- **Grund:** CMake startet das Testprogramm nach dem Linken einmal, um die Testliste zu erstellen, und
+  Dahengs `liblog4cplus_gx.so` passt nur zu 4-KB-Seiten (§9.1). Der Code und das kopierte SDK-Paket sind
+  in Ordnung.
+- **Abhilfe:** auf den 4-KB-Kernel wechseln und `c_tests` noch einmal starten. Am Pi 5 bestätigt
+  (2026-12-16).
+
+  ```bash
+  ls /boot/firmware/kernel8.img                     # muss vorhanden sein
+  tail -5 /boot/firmware/config.txt                 # der letzte Abschnitt sollte [all] sein
+  echo 'kernel=kernel8.img' | sudo tee -a /boot/firmware/config.txt
+  sudo reboot
+  ```
+
+  ```bash
+  getconf PAGESIZE                                  # 4096
+  uv run c_tests
+  ```
+
+  Ist der letzte Abschnitt nicht `[all]`, die Zeile von Hand unter `[all]` eintragen. Zurück zum
+  Standardkernel: §8.
+- **Ohne Kernelwechsel**, dann ohne Daheng: `cmake --preset debug -DHIK_DAHENG=OFF`, danach
+  `uv run c_tests`. CMake merkt sich den Schalter; zurück geht es mit
+  `cmake --preset debug -DHIK_DAHENG=AUTO`.
+
+**Ergebnis:**
 
 - **Erwartet:**
   - Beim Konfigurieren meldet CMake `Using MVS library: …/External/hik/MVS/lib/aarch64/libMvCameraControl.so`
     und `Using Galaxy SDK 2.4… : …/External/daheng/Galaxy/aarch64`, dazu
     `Using Toupcam SDK 60.32549.20260908 (bundled): …/External/touptek/Toupcam`.
   - Am Ende steht `100% tests passed`. Die Hardware-Tests stehen ohne Kamera auf „Skipped“.
-  - **Mit Galaxy-SDK und 16-KB-Seiten** (Standardkernel des Pi 5) bricht schon der Build ab, sobald er
-    `hikcam_daheng_tests` zum Erstellen der Testliste startet. Dann entweder den 4-KB-Kernel nehmen
-    (§9.1) oder ohne Daheng bauen: `cmake --preset debug -DHIK_DAHENG=OFF`, danach `uv run c_tests`.
 - **Lock-freie Atomics:** Die `static_assert`s auf lock-freie 32- und 64-Bit-Atomics in
   `UC2_RingBuff.cpp` greifen schon beim Kompilieren. Läuft der Build durch, sind sie erfüllt.
 - **Neu konfiguriert:** Meldet `c_tests` `build/debug was configured with …, which no longer
@@ -453,16 +488,17 @@ Daheng-Kamera:
 - `liblog4cplus_gx.so` aus dem ARM-Paket 2.4 hat zwei Segmente, deren Lage in der Datei nur zu
   4-KB-Seiten passt (`readelf -lW`: Offset 0x547000 zu Adresse 0x8c000, Offset 0x557000 zu 0x9c000).
   Der Lader lehnt sie ab: `ELF load command address/offset not page-aligned`.
-- Das ist am PC aus der Datei geschlossen, nicht am Pi ausprobiert. Mit 4-KB-Seiten läuft das SDK: geprüft
-  in einem arm64-Container mit der echten Kamera. **Bitte einmal mit dem Standardkernel nachsehen** und
-  die Meldung notieren:
+- Am Pi 5 bestätigt: `uv run c_tests` bricht mit dem Standardkernel mit genau dieser Meldung ab und läuft
+  mit dem 4-KB-Kernel (§5).
+- **Optional, noch mit dem Standardkernel:** Was `list_cameras()` dort meldet, ist noch nicht ausprobiert.
+  Bitte die Meldung notieren:
 
   ```bash
   getconf PAGESIZE                                                         # 16384
   uv run python -c "import uc2_cam_py; print(uc2_cam_py.list_cameras())"   # WARNING mit dem Grund
   ```
 
-- Danach `kernel=kernel8.img` eintragen und neu starten, wie in §8 beschrieben. HikRobot, Webcam und
+- Danach `kernel=kernel8.img` eintragen und neu starten, wie in §5 beschrieben. HikRobot, Webcam und
   Simulated laufen mit beiden Kerneln.
 
 **udev-Regel und USB-Speicher**, je Rechner einmal (README, „Daheng cameras are not found“). Der
