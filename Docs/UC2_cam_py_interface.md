@@ -1,6 +1,6 @@
 # UC2_cam_py — Camera Interface
 
-Specification of the Python camera interface of `uc2_cam_py` (version 3.0.0). It is the
+Specification of the Python camera interface of `uc2_cam_py` (version 4.0.0). It is the
 consolidated form of the original interface draft: names are consistently `snake_case`,
 contradictions and gaps of the draft are resolved (see [§10](#10-changes-against-the-draft)),
 and everything marked *addition* goes beyond the draft.
@@ -66,7 +66,7 @@ create_camera(vendor=None, connection_type=None, serial=None, index=None, buffer
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"`, `"Daheng"`, `"ToupTek"` (*additions*, §8), `"Simulated"` or `"V4L2"` (USB webcam, *addition*, §8), case-insensitive. |
+| `vendor` | `str \| None` | `None` → `defaults.VENDOR` (`"HikRobot"`) | `"HikRobot"`, `"Daheng"`, `"ToupTek"` (*additions*, 4.0.0, §8), `"Simulated"` or `"V4L2"` (USB webcam, *addition*, §8), case-insensitive. |
 | `connection_type` | `str \| None` | `None` (any) | `"USB3"` or `"GigE"` (GigE Vision), case-insensitive; `"USB2"` for V4L2 webcams and ToupTek cameras on USB 2. Restricts the device search. |
 | `serial` | `str \| None` | `None` | Serial number of the camera to open. |
 | `index` | `int ≥ 0 \| None` | `None` | Index among the cameras of `connection_type` (order of `list_cameras()`). |
@@ -143,7 +143,7 @@ camera is put into free-run mode (no trigger).
 | `is_recording` | `bool` | `True` while images are acquired into the buffer (and to disk if enabled), i.e. between `start()` and `stop()`. Turns `False` by itself when the camera is lost (§7.9) or unplugged (§8). |
 | `model` | `str` | *Addition.* Camera model. |
 | `pixel_format` | `str` | *Addition.* E.g. `"Mono8"`, `"Mono12"`, `"Mono14"`, `"BayerRG8"`, `"RGB8"`, `"PolarMono8"`. |
-| `polarization_angles_deg` | `(int, ...) \| None` | *Addition.* Polarizer angle in degrees of each channel of `ImgData.data`: `(0, 45, 90, 135)` for a polarization camera that delivers its four directions as channels (Daheng, §8), `None` for any other image. |
+| `polarization_angles_deg` | `(int, ...) \| None` | *Addition*, 4.0.0. Polarizer angle in degrees of each channel of `ImgData.data`: `(0, 45, 90, 135)` for a polarization camera that delivers its four directions as channels (Daheng, §8), `None` for any other image. |
 | `image_size` | `(int, int)` | *Addition.* Current image (width, height) after ROI and binning; with polarization channels half the ROI in each direction. |
 | `recording_file` | `str \| None` | *Addition.* Path of the current or last `.uc2rb` file. |
 | `process_id` | `int \| None` | *Addition.* Process id of the camera process; `None` with `separate_process=False`. |
@@ -164,7 +164,7 @@ even while the firmware's auto mode is active, because writing a value switches 
 | `trigger` | `None` | `None` | Placeholder; the camera always runs in free-run mode. Writing anything else changes nothing. | ERROR |
 | `roi` | `(x, y, width, height) \| None` | `None` | Region of interest in **unbinned sensor pixels**, x, y ≥ 0, width, height > 0. `None` is the complete sensor. | WARNING |
 | `temperature_setpoint_c` | finite `float \| None` | camera's value | *Addition*, 2.6.0. Setpoint of the cooling in °C; writing a value switches the cooling on, writing `None` switches it off. The sensor takes a while to get there: watch `temperature_c` and `is_temperature_reached`. | WARNING |
-| `keep_cooling_on_close` | `bool` (read: `None` without cooling) | `False` | *Addition.* What happens to the cooling when the camera is closed, see below. | WARNING |
+| `keep_cooling_on_close` | `bool` (read: `None` without cooling) | `False` | *Addition*, 4.0.0. What happens to the cooling when the camera is closed, see below. | WARNING |
 | `store_image_data` | `bool` | from `create_camera` | *Addition.* Write every image to disk (in `image_file_path`), see below. | — (always settable) |
 
 **`store_image_data` while recording** switches without a restart: the acquisition, the buffer,
@@ -630,7 +630,7 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   unplugged webcam (below). Plugged in again, the camera can be opened with a new
   `create_camera()`. Tried with a USB3 camera, not with GigE.
 
-### Daheng (`DahengCamera`, Galaxy SDK) - *addition*
+### Daheng (`DahengCamera`, Galaxy SDK) - *addition*, 4.0.0
 - **Availability.** Needs a build with the Galaxy SDK (`External/daheng/Galaxy`, see the README).
   Without it `vendors()` leaves Daheng out and `create_camera(vendor="Daheng")` raises
   `RuntimeError` with the reason. Importing the package logs that at INFO only.
@@ -682,7 +682,7 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
   (3.45 µm) and the MER2-1220-32U3M (1.85 µm), both from the data sheets. It is `None` for other
   models.
 
-### ToupTek (`ToupTekCamera`, Toupcam SDK) - *addition*
+### ToupTek (`ToupTekCamera`, Toupcam SDK) - *addition*, 4.0.0
 Written for the cooled mono camera **MTR3CMOS09000KMA** and **not tried on a camera yet** (§11). What
 is said about this model comes from the model table of the SDK 60.32549.
 - **Availability.** Needs a build with the Toupcam SDK (`External/touptek/Toupcam`, see the README).

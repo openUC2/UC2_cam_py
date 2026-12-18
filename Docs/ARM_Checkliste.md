@@ -118,7 +118,7 @@ uv sync
 uv run python -c "import uc2_cam_py as u; print(u.__version__, u._hik.HAVE_MVS, u._hik.HAVE_DAHENG, u._hik.HAVE_TOUPTEK, u.vendors())"
 ```
 
-- **Erwartet mit allen drei SDKs:** `3.0.0 True True True ['Daheng', 'HikRobot', 'Simulated', 'ToupTek', 'V4L2']`
+- **Erwartet mit allen drei SDKs:** `4.0.0 True True True ['Daheng', 'HikRobot', 'Simulated', 'ToupTek', 'V4L2']`
   und keine ERROR-Zeile.
 - **Ohne MVS:** `HAVE_MVS` ist `False`, `'HikRobot'` fehlt in der Liste, und eine ERROR-Zeile nennt
   den Grund.
