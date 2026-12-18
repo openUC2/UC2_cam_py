@@ -18,21 +18,6 @@ STATUS.md, CLAUDE.md und FableEval.md sind lokale Notizen und nicht in Git.
 
 ## Hoch
 
-### Daheng am Pi 5: Abziehen mit der eigenen Erkennung prüfen
-
-**Aufgenommen:** 2026-12-18 · **Dringlichkeit:** Hoch · **Quelle:** STATUS-Eintrag „Daheng am Pi 5: Abziehen
-selbst erkennen …“
-
-- **Hintergrund:** Das ARM-SDK 2.4 meldet eine abgezogene Kamera nie, am Pi 5 auch nach 3 min nicht. Seit
-  2026-12-18 fragt `DahengCamera` die Kamera selbst (`StallWatch`, `GxDevice::isAnswering()`), wenn 1 s
-  lang kein Bild kommt. Am PC (SDK 2.6) sind die Tests mit Kamera bestanden. Dort meldet aber das SDK das
-  Abziehen zuerst, deshalb ist der neue Weg noch nirgends mit echter Hardware gelaufen.
-- **Prüfweg:** [ARM_Checkliste §9.1](Docs/ARM_Checkliste.md), „Abziehen“: ERROR etwa 2 s nach
-  `USB disconnect`, Exit-Code 1, kein Kamera-Prozess bleibt übrig, danach wieder öffnen.
-- **Dabei messen:** Wie lange `GXStreamOff` nach dem Abziehen braucht (INFO `GXStreamOff took N ms`, oder
-  die WARNING des 5-s-Wächters beim Freigeben). Vorher waren es nach Enter etwa 10–20 s. Ist es lang,
-  bleibt zu entscheiden, ob `GXStreamOff` nach einem Verlust entfällt.
-
 ### ToupTek am Gerät prüfen (MTR3CMOS09000KMA)
 
 **Aufgenommen:** 2026-12-15 · **Dringlichkeit:** Hoch, sobald die Kamera da ist · **Quelle:** Plan ToupTek, §9
@@ -431,6 +416,19 @@ STATUS §11.3, P2), FableEval.md Befund 8
 ---
 
 ## Niedrig
+
+### Daheng am Pi 5: `GXStreamOff` braucht nach dem Abziehen 4,5 s
+
+**Aufgenommen:** 2026-12-18 · **Dringlichkeit:** Niedrig · **Quelle:** STATUS-Eintrag „Daheng am Pi 5: Abziehen selbst
+erkennen …“ und Abziehtest am Pi
+
+- **Befund:** Am Pi 5 (ARM-SDK 2.4) meldet `StallWatch` das Abziehen etwa 1,5 s nach dem letzten Bild. Danach braucht
+  `GXStreamOff` beim Schließen 4508 ms (INFO `GXStreamOff took N ms`). Das liegt knapp unter `ipc::kReleaseMs` (5 s).
+- **Folge, wenn es länger dauert:** Der Kamera-Prozess beendet sich beim Freigeben selbst, mit der WARNING
+  `releasing the camera took longer than 5000 ms`. Das Verhalten bleibt richtig, die Kamera lässt sich wieder öffnen.
+- **Entscheidung (2026-12-18):** vorerst so lassen.
+- **Möglicher Weg:** Nach einem erkannten Verlust (`GxDevice::m_offline`) `GXStreamOff` überspringen und gleich
+  `GXCloseDevice` aufrufen. Ob das schneller ist und nichts zurücklässt, nur nach einem Versuch am Pi.
 
 ### Ohne MVS-SDK meldet der Import einen ERROR
 

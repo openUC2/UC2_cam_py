@@ -912,8 +912,8 @@ camera first).
 - **Daheng.**
   - Tested with two USB3 cameras, the MER2-502-79U3M POL and the MER2-1220-32U3M, on x86-64, and
     the first one on a Raspberry Pi 5, which needs the kernel with 4 KB pages for it. GigE cameras
-    and colour cameras are untested. Unplugging on the Pi has not been tried since the camera is
-    asked when no image comes. The cable was pulled during a live view, not during a
+    and colour cameras are untested. Unplugged on the Pi, the acquisition ends about 1.5 s after
+    the last image; closing then takes about 4.5 s, as the SDK needs that long to stop. The cable was pulled during a live view, not during a
     recording to disk.
 - **ToupTek.** Not tried on a camera yet. Checked without one, with the real SDK: search, error
   messages, the data of the MTR3CMOS09000KMA from the SDK's model table, and the conversion of the

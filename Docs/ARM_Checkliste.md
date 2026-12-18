@@ -580,8 +580,10 @@ journalctl -k --since "-5min" --no-pager | grep -iE 'usb|disconnect'   # wann ab
     „The camera stopped delivering images - live view ended.“
   - Exit-Code 1, und `pgrep` gibt nichts aus.
   - Wieder eingesteckt, öffnet `uv run main` die Kamera ohne Neustart.
+  - **Am Pi 5 so gesehen** (2026-12-18): ERROR etwa 1,5 s nach dem letzten Bild, danach `GXStreamOff took 4508 ms`.
 - **Notieren:** ob `GXStreamOff took N ms` oder `releasing the camera took longer than 5000 ms` im Log steht.
-  Vor der Änderung dauerte das Stoppen nach dem Abziehen 10–20 s.
+  Über 5 s beendet sich der Kamera-Prozess beim Schließen mit dieser WARNING selbst. Das ist kein Fehler, aber bitte
+  zurückmelden ([openPoints.md](../openPoints.md), „Daheng am Pi 5: `GXStreamOff` …“).
 - **Sonst:** Kommt kein ERROR, und meldet der Start die WARNING `the camera does not answer a register read`,
   kann `DahengCamera` die Kamera nicht fragen. Dann die Ausgabe zurückmelden.
 

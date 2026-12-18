@@ -64,12 +64,49 @@ void drawExact(T* out, const SpotProfiles& p)
     }
 }
 
+/// Standard normal numbers in float from a 32-bit engine (Box-Muller).
+///
+/// Not std::normal_distribution: libstdc++ computes two long double logarithms
+/// for every uniform number (generate_canonical), and on aarch64 long double is
+/// a 128-bit type done in software. Unoptimised, 80 000 numbers (one 400 x 200
+/// frame) took 88 ms on a Raspberry Pi 5, 1.4 ms optimised; the simulated camera
+/// of a debug build managed 11 instead of 100 frames/s there.
+class GaussFloat
+{
+public:
+    explicit GaussFloat(std::mt19937& rng) : m_rng(rng) {}
+
+    float operator()()
+    {
+        if (m_haveNext)
+        {
+            m_haveNext = false;
+            return m_next;
+        }
+        const float r = std::sqrt(-2.0f * std::log(uniform()));
+        const float a = kTwoPi * uniform();
+        m_next        = r * std::sin(a);
+        m_haveNext    = true;
+        return r * std::cos(a);
+    }
+
+private:
+    static constexpr float kTwoPi = 6.28318530718f;
+
+    /// In (0, 1), never 0: the top 24 bits, exactly what a float holds.
+    float uniform() { return (static_cast<float>(m_rng() >> 8) + 0.5f) * (1.0f / 16777216.0f); }
+
+    std::mt19937& m_rng;
+    float         m_next     = 0.0f;
+    bool          m_haveNext = false;
+};
+
 /// Normal approximation in float with a 32-bit engine: about 26 ms for a
 /// 1920 x 1200 frame on x86, exact std::poisson_distribution takes 330 ms.
 template <typename T>
 void drawNoisy(T* out, const SpotProfiles& p, double offset, float maxValue, std::mt19937& rng)
 {
-    std::normal_distribution<float> z(0.0f, 1.0f);
+    GaussFloat   z(rng);
     const size_t w = p.gx.size();
     for (size_t j = 0; j < p.gy.size(); ++j)
     {
@@ -77,7 +114,7 @@ void drawNoisy(T* out, const SpotProfiles& p, double offset, float maxValue, std
         for (size_t i = 0; i < w; ++i)
         {
             const float lambda = std::max(0.0f, static_cast<float>(offset + p.gy[j] * p.gx[i]));
-            const float v      = lambda + std::sqrt(lambda) * z(rng);
+            const float v      = lambda + std::sqrt(lambda) * z();
             row[i] = static_cast<T>(v <= 0.0f ? 0.0f : (v >= maxValue ? maxValue : v + 0.5f));
         }
     }

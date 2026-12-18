@@ -97,6 +97,10 @@ in your program.
 
 ### Fixed
 
+- In a debug build on aarch64 (Raspberry Pi 5) the simulated camera managed only about 11 instead
+  of 100 images/s, and a C++ test failed there. The random numbers of the standard library compute
+  with `long double`, which is a 128-bit type done in software on aarch64. The noise now comes from
+  a generator of its own: it differs from before, but stays the same for each image number.
 - A package whose MVS libraries are missing or damaged can be imported again. Before, the import
   failed with an `ImportError`, so webcams and the simulated camera did not work either.
 - A camera process that speaks another protocol (a stale program from another build) is refused at
