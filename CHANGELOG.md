@@ -24,9 +24,12 @@ in your program.
 - **Daheng cameras:** `create_camera(vendor="Daheng")`, through the same interface as HikRobot.
   They also appear in `list_cameras()` and `uv run main`.
   - Tested on x86 with two USB3 cameras, the MER2-502-79U3M POL (polarization) and the MER2-1220-32U3M
-    (mono, 12 MP); on ARM only for function, under emulation. Not tested: GigE and colour cameras,
-    frame rates on ARM. On a Raspberry Pi 5 the SDK needs the kernel with 4 KB pages (README, "Daheng
-    cameras are not found").
+    (mono, 12 MP), and with the first one on a Raspberry Pi 5: there without losses up to 350 MB/s
+    (69.8 images/s). Not tested: GigE and colour cameras. On a Raspberry Pi 5 the SDK needs the kernel
+    with 4 KB pages (README, "Daheng cameras are not found").
+  - An unplugged camera ends the acquisition, as with HikRobot and webcams. Daheng's SDK 2.4 for ARM
+    does not report it, so the camera is asked when no image came for 1 s; the acquisition then ends
+    about 2 s after the cable was pulled.
   - Options: `pixel_format="Mono8"|"Mono10"` (colour cameras: Bayer), `polarization` and
     `link_throughput_mb_per_s=35...400`. The MER2-502-79U3M POL leaves the factory limited to 300 MB/s
     (59.8 images/s); with 395 it delivers 78.8 images/s without losses. At 400 it loses an image

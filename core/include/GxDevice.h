@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -74,9 +75,18 @@ public:
     /// Returns when the last call of the frame handler has ended.
     void stopStream();
 
+    /// Read the first register of the camera (U3V and GigE both have one at
+    /// address 0), straight from the device. Any thread; silent (DBG on failure).
+    /// @return false if the camera does not answer, or when closed
+    bool isAnswering();
+    /// The connection broke, though the SDK did not report it (StallWatch): a
+    /// failing GXStreamOff is then expected and logged as DBG only.
+    void markOffline() { m_offline = true; }
+
     // --- GenICam nodes ----------------------------------------------------
     // The set*() writers log an ERR on failure. The get*() readers are silent,
-    // so optional nodes can be probed; any out pointer may be null.
+    // so optional nodes can be probed; any out pointer may be null. Node access
+    // and isAnswering() are serialised: the latter runs on a thread of its own.
 
     bool exists(const char* key);
     bool isWritable(const char* key);
@@ -105,6 +115,7 @@ private:
     std::atomic<bool> m_offline{ false };   ///< the connection broke; set by a thread of the SDK
     FrameHandler   m_onFrame;
     OfflineHandler m_onOffline;
+    std::mutex     m_ioMtx;   ///< node access and isAnswering(), see above
 };
 
 } // namespace hik

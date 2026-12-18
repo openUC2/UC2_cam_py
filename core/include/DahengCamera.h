@@ -10,6 +10,7 @@
 #include "CameraBase.h"
 #include "FrameGapLog.h"
 #include "GxDevice.h"
+#include "StallWatch.h"
 
 namespace hik {
 
@@ -138,7 +139,12 @@ private:
     bool applyRoi(const SensorRoi& roi);
 
     void onFrame(const GxFrame& frame);
+    /// The SDK reports the broken connection (not the ARM SDK 2.4).
     void onOffline();
+    /// m_watch: no frames, and the camera does not answer.
+    void onStalled();
+    /// End the acquisition once, whoever notices the loss first.
+    void markLost(const std::string& reason);
 
     bool        m_isPolar    = false;   ///< the sensor has polarizers
     bool        m_split      = false;   ///< images are sorted into four channels
@@ -158,7 +164,11 @@ private:
     bool        m_offline    = false;   ///< the connection broke; only close() helps
     FrameGapLog m_gaps{ "DahengCamera" };
 
-    GxDevice    m_dev;   ///< last, so destroyed first: its callbacks use the members above
+    GxDevice    m_dev;   ///< destroyed before the members above: its callbacks use them
+
+    /// Asks the camera when no frame comes, as the ARM SDK 2.4 does not report
+    /// an unplugged camera. Last, so destroyed first: its thread uses m_dev.
+    StallWatch  m_watch;
 };
 
 } // namespace hik

@@ -18,6 +18,21 @@ STATUS.md, CLAUDE.md und FableEval.md sind lokale Notizen und nicht in Git.
 
 ## Hoch
 
+### Daheng am Pi 5: Abziehen mit der eigenen Erkennung prüfen
+
+**Aufgenommen:** 2026-12-18 · **Dringlichkeit:** Hoch · **Quelle:** STATUS-Eintrag „Daheng am Pi 5: Abziehen
+selbst erkennen …“
+
+- **Hintergrund:** Das ARM-SDK 2.4 meldet eine abgezogene Kamera nie, am Pi 5 auch nach 3 min nicht. Seit
+  2026-12-18 fragt `DahengCamera` die Kamera selbst (`StallWatch`, `GxDevice::isAnswering()`), wenn 1 s
+  lang kein Bild kommt. Am PC (SDK 2.6) sind die Tests mit Kamera bestanden. Dort meldet aber das SDK das
+  Abziehen zuerst, deshalb ist der neue Weg noch nirgends mit echter Hardware gelaufen.
+- **Prüfweg:** [ARM_Checkliste §9.1](Docs/ARM_Checkliste.md), „Abziehen“: ERROR etwa 2 s nach
+  `USB disconnect`, Exit-Code 1, kein Kamera-Prozess bleibt übrig, danach wieder öffnen.
+- **Dabei messen:** Wie lange `GXStreamOff` nach dem Abziehen braucht (INFO `GXStreamOff took N ms`, oder
+  die WARNING des 5-s-Wächters beim Freigeben). Vorher waren es nach Enter etwa 10–20 s. Ist es lang,
+  bleibt zu entscheiden, ob `GXStreamOff` nach einem Verlust entfällt.
+
 ### ToupTek am Gerät prüfen (MTR3CMOS09000KMA)
 
 **Aufgenommen:** 2026-12-15 · **Dringlichkeit:** Hoch, sobald die Kamera da ist · **Quelle:** Plan ToupTek, §9
@@ -54,27 +69,6 @@ Ohne Kamera und ohne Fake-SDK nicht prüfbar:
   also jedes Cypress-Gerät, und lässt sich dann auf 0547 beschränken.
 - **Pi 5:** Laden mit 16-KB-Seiten, usbfs-Speicher, Bildrate (ARM-Checkliste).
 - **Danach:** README „Tested hardware“ ergänzen.
-
-### Daheng auf dem Raspberry Pi 5: SDK lädt nicht mit dem Standardkernel
-
-**Aufgenommen:** 2026-12-14 · **Dringlichkeit:** Hoch · **Quelle:** STATUS-Eintrag „Daheng-Kameras
-(Galaxy-SDK) …“
-
-- **Befund:** `liblog4cplus_gx.so` aus dem ARM-Paket 2.4 hat zwei Segmente, deren Lage in der Datei nur
-  zu 4-KB-Seiten passt (Offset 0x547000 zu Adresse 0x8c000, Offset 0x557000 zu 0x9c000). Der
-  Standardkernel des Pi 5 hat 16-KB-Seiten. Dort lehnt der Lader sie ab: `ELF load command
-  address/offset not page-aligned`. `libgxiapi.so`, beide `.cti` und alle MVS-Bibliotheken passen.
-- **Aus der Datei geschlossen, am Pi nicht ausprobiert.** Prüfweg:
-  [ARM_Checkliste §9.1](Docs/ARM_Checkliste.md). Mit 4-KB-Seiten läuft das ARM-SDK: am 2026-12-14 in einem
-  arm64-Container unter qemu mit der echten Kamera geprüft (Suche, Einstellungen, ein 4-Kanal-Bild).
-- **Folgen mit Standardkernel:** keine Daheng-Kamera, und `uv run c_tests` bricht beim Bauen von
-  `hikcam_daheng_tests` ab, weil der Build das Programm für die Testliste startet.
-- **Wege (Entscheidung des Nutzers):**
-  1. `kernel=kernel8.img` in `/boot/firmware/config.txt`. Steht so in README und Checkliste.
-  2. `fetch_daheng` rückt die zwei Segmente in der Datei auf 16 KB zurecht (Dateipositionen um 4 KB
-     verschieben). Die Adressen passen schon, es wäre also machbar und ginge ohne Kernelwechsel. Es
-     verändert aber eine Bibliothek des Herstellers.
-  3. Daheng nach einem neueren ARM-Paket fragen. Das x86-Paket ist schon bei 2.6.
 
 ### V4L2-Vendor (USB-Webcam), Teil B2: Regler-API
 
@@ -227,7 +221,10 @@ Entscheidungen des Nutzers vom 2026-12-14 und 2026-12-15
 **Aufgenommen:** 2026-12-14 · **Dringlichkeit:** Mittel · **Quelle:** STATUS-Eintrag „Daheng-Kameras
 (Galaxy-SDK) …“
 
-- **Raspberry Pi:** SDK-Start, Bildrate und Verluste: [ARM_Checkliste §9.1](Docs/ARM_Checkliste.md).
+- **Raspberry Pi 5, 395 MB/s** (2026-12-18): Dort gehen etwa 1,2 Bilder/s verloren, am PC keine.
+  Ohne Verlust geht es bis 350 MB/s. Die Ursache ist offen: das Aufteilen in vier Kanäle oder der USB des
+  Pi. Prüfbar mit `polarization="mosaic"` bei 370 und 395 MB/s (Skript aus
+  [ARM_Checkliste §9.1](Docs/ARM_Checkliste.md)), am besten mit dem 27-W-Netzteil.
 - **GigE und Farbkameras** sind mitgebaut, aber ohne Kamera nicht geprüft. Bei GigE setzt der
   Code die größte Paketgröße, die das Netz verträgt; auch das ist ungeprüft. Farbe kommt als Bayer, wie bei HikRobot.
 - **Modelltabelle** (`MODELS` in [daheng.py](python/uc2_cam_py/daheng.py)): Andere Modelle haben
@@ -528,7 +525,8 @@ Punkt 6, Eintrag „ARM-Checkliste: Abschnitt …“ (2026-11-12)
   - §10, der zweite Befehl (Export der Aufnahmen aus §9).
   - §12 (bis 2026-11-29 §11): Systemdaten und Ergebnistabelle; die Tabelle ist leer.
 - **Nicht festgehalten:** ob das offizielle 27-W-Netzteil `max_current` 5000 zeigt und ob §6 unter
-  Last und §9 damit wiederholt wurden. Ausgehandelt waren 900 mA.
+  Last und §9 damit wiederholt wurden. Ausgehandelt waren 900 mA, und am 2026-12-18 (Daheng, §9.1)
+  wieder 900.
 - Der neue Punkt §7.1 (NEON) steht unter Mittel.
 
 ### Sichtprüfungen von Hand

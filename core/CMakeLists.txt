@@ -236,6 +236,7 @@ set(_hik_core_sources
     src/hikLog.cpp
     src/CameraBase.cpp
     src/FrameGapLog.cpp
+    src/StallWatch.cpp
     src/PolarMosaic.cpp
     src/SimCamera.cpp
     src/SimPattern.cpp

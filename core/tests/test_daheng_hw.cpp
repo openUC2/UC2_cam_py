@@ -121,6 +121,50 @@ TEST_CASE("DahengCamera fills the ring buffer without gaps", "[hardware][daheng]
     CHECK(cam->framesRejected() == 0);
 }
 
+TEST_CASE("a Daheng camera answers a register read", "[hardware][daheng]")
+{
+    // StallWatch asks this when no frame comes; a camera that cannot answer it
+    // would count as lost after one quiet second.
+    Sdk sdk;
+    if (DahengCamera::find().empty())
+    {
+        SKIP("no Daheng camera connected");
+    }
+    hik::GxDevice dev;
+    std::string   error;
+    REQUIRE(dev.open(0, [] {}, error));
+    CHECK(dev.isAnswering());
+    REQUIRE(dev.startStream([](const hik::GxFrame&) {}));
+    CHECK(dev.isAnswering());   // also while it streams
+    dev.stopStream();
+}
+
+TEST_CASE("DahengCamera keeps going when images come slower than once a second", "[hardware][daheng]")
+{
+    Sdk  sdk;
+    auto cam = openFirst();
+    const hik::ValueRange rate = cam->frameRateRange();
+    if (!cam->canSetFrameRate() || !rate.valid || rate.min > 0.5)
+    {
+        SKIP("the frame rate cannot be set below 0.5 images/s");
+    }
+    struct RateBack   // the camera keeps its settings: free-run again, also after a failure
+    {
+        DahengCamera& cam;
+        ~RateBack() { cam.disableFrameRateLimit(); }
+    } back{ *cam };
+    REQUIRE(cam->resetRoi());
+    REQUIRE(cam->setExposureMs(5.0));
+    REQUIRE(cam->setFrameRate(std::max(rate.min, 0.4)));   // an image every 2.5 s
+    REQUIRE(cam->start());
+    std::this_thread::sleep_for(std::chrono::seconds(6));   // StallWatch asks after each quiet second
+    CHECK(cam->isRunning());
+    auto r = cam->ring();
+    REQUIRE(r);
+    CHECK(r->framesWritten() >= 2);
+    cam->stop();
+}
+
 TEST_CASE("DahengCamera applies its settings while it streams", "[hardware][daheng]")
 {
     Sdk  sdk;

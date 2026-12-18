@@ -518,12 +518,15 @@ einstecken, an einen blauen Anschluss.
 ```bash
 uv run python -c "import uc2_cam_py; print(uc2_cam_py.list_cameras())"   # Daheng mit Seriennummer
 uv run pytest -m hardware -k aheng
-uv run c_tests -R "Daheng"
+uv run c_tests -R "Daheng|Galaxy|gxError|raw mosaic"                     # 13 Tests
 uv run main
 ```
 
-**Verlustfreie Datenrate.** Am PC schafft die MER2-502-79U3M POL 78,8 Bilder/s ohne Verlust (395 MB/s).
-Was der Pi schafft, ist ungemessen. Je Grenze läuft die Kamera 30 s:
+`-R "Daheng"` allein trifft nur 9 der 13 Tests. Es fehlen vier ohne „Daheng“ im Namen, darunter der
+Vergleich der vier Polarisationskanäle mit dem Rohbild („… raw mosaic“).
+
+**Verlustfreie Datenrate.** Am PC schafft die MER2-502-79U3M POL 78,8 Bilder/s ohne Verlust (395 MB/s),
+am Pi 5 weniger (unten). Je Grenze läuft die Kamera 30 s:
 
 ```bash
 uv run python - <<'EOF'
@@ -545,13 +548,42 @@ EOF
 
 - **Erwartet:**
   - Die Kamera steht mit Seriennummer in der Liste, Tests und Live-Bild laufen.
-  - Ohne Verlust am PC: 59,8 Bilder/s bei 300 MB/s und 78,8 bei 395. Auf dem Pi wahrscheinlich
-    weniger.
+  - Ohne Verlust am PC: 59,8 Bilder/s bei 300 MB/s und 78,8 bei 395.
+  - **Am Pi 5 gemessen** (2026-12-18, MER2-502-79U3M POL, Mono8, vier Kanäle, `kernel8.img`, `max_current`
+    900, siehe §1):
+
+    | Grenze | 100 | 200 | 300 | 350 | 395 MB/s |
+    |---|---|---|---|---|---|
+    | Bilder/s | 19,9 | 39,9 | 59,8 | 69,8 | 77,6 |
+    | Verlust | – | – | – | – | etwa 1,2 Bilder/s |
+
+    Bis 350 MB/s also ohne Verlust. Ob bei 395 das Aufteilen in vier Kanäle oder der USB bremst, ist offen
+    ([openPoints.md](../openPoints.md), „Daheng: noch nicht geprüft“).
 - **Sonst:**
   - WARNING `the camera dropped N frame(s)`: Die Datenrate ist für den Pi zu hoch. Die höchste Grenze
     **ohne** diese Meldung notieren; mit ihr sollte die Kamera dort laufen.
   - Keine Kamera, aber `lsusb -d 2ba2:` zeigt sie: Die udev-Regel fehlt oder wirkt erst nach dem
     Neueinstecken.
+
+**Abziehen.** Das ARM-SDK 2.4 meldet eine abgezogene Kamera nicht, am Pi 5 auch nach 3 Minuten nicht
+(2026-12-18). Deshalb fragt `DahengCamera` seitdem selbst nach, wenn 1 s lang kein Bild kommt.
+
+```bash
+uv run main                  # 0 eingeben, etwa 10 s laufen lassen, abziehen, keine Taste drücken
+echo "Exit-Code: $?"
+pgrep -af uc2_cam_worker
+journalctl -k --since "-5min" --no-pager | grep -iE 'usb|disconnect'   # wann abgezogen wurde
+```
+
+- **Erwartet:**
+  - Etwa 2 s nach `USB disconnect` erscheint `ERROR … lost: the camera stopped answering …`, danach
+    „The camera stopped delivering images - live view ended.“
+  - Exit-Code 1, und `pgrep` gibt nichts aus.
+  - Wieder eingesteckt, öffnet `uv run main` die Kamera ohne Neustart.
+- **Notieren:** ob `GXStreamOff took N ms` oder `releasing the camera took longer than 5000 ms` im Log steht.
+  Vor der Änderung dauerte das Stoppen nach dem Abziehen 10–20 s.
+- **Sonst:** Kommt kein ERROR, und meldet der Start die WARNING `the camera does not answer a register read`,
+  kann `DahengCamera` die Kamera nicht fragen. Dann die Ausgabe zurückmelden.
 
 ### 9.2 Mit ToupTek-Kamera
 
@@ -794,6 +826,7 @@ Diese Ausgabe und die ausgefüllte Tabelle zurückmelden. Damit lässt sich in
 | 9.1 | Daheng mit Standardkernel: Meldung | | |
 | 9.1 | Daheng mit `kernel8.img`: Liste, Tests, Live-Bild | | |
 | 9.1 | Daheng: höchste Datenrate ohne Verlust, Bilder/s | | |
+| 9.1 | Daheng: Abziehen (ERROR, Exit-Code 1, wieder öffnen) | | |
 | 9.2 | ToupTek ohne Kamera: `--sdk-path` mit 16-KB-Seiten | | |
 | 9.2 | ToupTek: Liste, Tests, Live-Bild, Bilder/s in Mono14 und Mono8 | | |
 | 10 | OME-TIFF-Export | | |

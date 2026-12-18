@@ -470,7 +470,9 @@ with the MER2-502-79U3M POL at full size on a USB3 port of a PC:
 - `Mono10` halves the rate, because each pixel takes two bytes. The exposure time is a limit, too:
   78.8 fps need 12.5 ms or less.
 - `cam.frame_rate_per_sec` reads the rate the camera reaches with the present settings.
-- On a Raspberry Pi the rate has not been measured yet.
+- On a Raspberry Pi 5 (`Mono8`, four channels) the camera runs without losses up to 350 MB/s, at
+  69.8 fps. At 395 it reaches 77.6 fps and loses about 1.2 images/s. Pass
+  `link_throughput_mb_per_s=350` there.
 
 The live view shows the mean as well. `polarization="mosaic"` gives the raw image
 `(2048, 2448, 1)` instead, `pixel_format="Mono10"` 10 bits in `uint16`. The ROI is always in
@@ -745,8 +747,8 @@ selected in the CMake Tools status bar, in the active preset.
    of 16 KB. A library of Daheng's ARM package (`liblog4cplus_gx.so`, SDK 2.4) is laid out for 4 KB
    only, so the loader refuses it with "ELF load command address/offset not page-aligned", and no
    Daheng camera is found. Add the line `kernel=kernel8.img` to `/boot/firmware/config.txt` and
-   reboot; `getconf PAGESIZE` then prints 4096. HikRobot's libraries work with both kernels. (This
-   follows from the layout of the file; it has not been tried on a Pi yet.)
+   reboot; `getconf PAGESIZE` then prints 4096. HikRobot's libraries work with both kernels.
+   (Confirmed on a Pi 5; `uv run c_tests` fails the same way there.)
 
 "In use by another program?" when opening means what it says, e.g. Daheng's GalaxyView.
 
@@ -887,13 +889,16 @@ The requested rate can't exceed what **exposure time + sensor readout + ROI + in
 | Camera | Interface | `vendor` | Tested on |
 |---|---|---|---|
 | HikRobot MV-CA023-10UM (mono, 1920 × 1200) | USB3 | `"HikRobot"` | PC, Raspberry Pi 5 (1) |
-| Daheng MER2-502-79U3M POL (polarization, 2448 × 2048) | USB3 | `"Daheng"` | PC |
+| Daheng MER2-502-79U3M POL (polarization, 2448 × 2048) | USB3 | `"Daheng"` | PC, Raspberry Pi 5 (2) |
 | Daheng MER2-1220-32U3M (mono, 4024 × 3036) | USB3 | `"Daheng"` | PC |
 | "USB Camera3" (`0bda:5858`), YUYV 1920 × 1080 at 60 images/s | USB3 | `"V4L2"` | PC |
 | SunplusIT "HD Webcam" (`04f2:b71a`, built into a laptop), colour and infrared | USB2 | `"V4L2"` | PC |
 
 (1) The Raspberry Pi last in November 2026 with the versions 2.1 and 2.2, not since the MVS SDK runs
 in a program of its own.
+
+(2) With the kernel with 4 KB pages ([Daheng cameras are not found](#daheng-cameras-are-not-found),
+point 4); without losses up to 350 MB/s.
 
 | Computer | System |
 |---|---|
@@ -902,4 +907,4 @@ in a program of its own.
 
 **Not tested yet:** ToupTek cameras (vendor `"ToupTek"`, written for the MTR3CMOS09000KMA, so far only
 run without a camera), GigE cameras, colour cameras of HikRobot and Daheng, several real cameras at
-once, and Daheng cameras and webcams on a Raspberry Pi.
+once, and webcams on a Raspberry Pi.

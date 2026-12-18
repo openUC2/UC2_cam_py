@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,6 +30,10 @@ const uint32_t kSearchMs = 300;
 const uint64_t kSdkBuffers = 8;
 
 const char* const kUsbVendorId = "2ba2";   ///< Daheng Imaging
+
+/// A GXStreamOff that takes longer is logged with its duration. On the ARM SDK
+/// 2.4 it waited 10-20 s after the camera was unplugged (Raspberry Pi 5, 2026-12-18).
+const long long kSlowStreamOffMs = 1000;
 
 std::mutex g_sdkMtx;
 bool       g_sdkReady = false;
@@ -322,7 +327,14 @@ void GxDevice::stopStream()
         return;
     }
     m_streaming = false;
-    const int rc = GXStreamOff(m_handle);
+    const auto begin = std::chrono::steady_clock::now();
+    const int  rc    = GXStreamOff(m_handle);
+    const long long ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
+    if (ms > kSlowStreamOffMs)
+    {
+        INFO("GXStreamOff took " + std::to_string(ms) + " ms");
+    }
     if (rc != GX_STATUS_SUCCESS)
     {
         // Without the camera it cannot work, and the loss is reported already.
@@ -331,10 +343,29 @@ void GxDevice::stopStream()
     GXUnregisterCaptureCallback(m_handle);
 }
 
+bool GxDevice::isAnswering()
+{
+    std::lock_guard<std::mutex> lk(m_ioMtx);
+    if (m_handle == nullptr)
+    {
+        return false;
+    }
+    uint32_t  value = 0;
+    size_t    size  = sizeof(value);
+    const int rc    = GXReadPort(m_handle, 0, &value, &size);
+    if (rc != GX_STATUS_SUCCESS)
+    {
+        DBG("GXReadPort failed, the camera does not answer: " + gxErrorLabel(rc));
+        return false;
+    }
+    return true;
+}
+
 // --- Nodes --------------------------------------------------------------------
 
 bool GxDevice::exists(const char* key)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     GX_NODE_ACCESS_MODE mode = GX_NODE_ACCESS_MODE_UNDEF;
     return m_handle != nullptr && GXGetNodeAccessMode(m_handle, key, &mode) == GX_STATUS_SUCCESS
            && (mode == GX_NODE_ACCESS_MODE_RO || mode == GX_NODE_ACCESS_MODE_RW || mode == GX_NODE_ACCESS_MODE_WO);
@@ -342,6 +373,7 @@ bool GxDevice::exists(const char* key)
 
 bool GxDevice::isWritable(const char* key)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     GX_NODE_ACCESS_MODE mode = GX_NODE_ACCESS_MODE_UNDEF;
     return m_handle != nullptr && GXGetNodeAccessMode(m_handle, key, &mode) == GX_STATUS_SUCCESS
            && (mode == GX_NODE_ACCESS_MODE_RW || mode == GX_NODE_ACCESS_MODE_WO);
@@ -349,6 +381,7 @@ bool GxDevice::isWritable(const char* key)
 
 bool GxDevice::getInt(const char* key, int64_t* cur, int64_t* min, int64_t* max, int64_t* inc)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     GX_INT_VALUE v;
     std::memset(&v, 0, sizeof(v));
     if (m_handle == nullptr || GXGetIntValue(m_handle, key, &v) != GX_STATUS_SUCCESS)
@@ -364,6 +397,7 @@ bool GxDevice::getInt(const char* key, int64_t* cur, int64_t* min, int64_t* max,
 
 bool GxDevice::getFloat(const char* key, double* cur, double* min, double* max)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     GX_FLOAT_VALUE v;
     std::memset(&v, 0, sizeof(v));
     if (m_handle == nullptr || GXGetFloatValue(m_handle, key, &v) != GX_STATUS_SUCCESS)
@@ -378,6 +412,7 @@ bool GxDevice::getFloat(const char* key, double* cur, double* min, double* max)
 
 bool GxDevice::getEnum(const char* key, int64_t* value, std::string* name, std::vector<std::string>* names)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     GX_ENUM_VALUE v;
     std::memset(&v, 0, sizeof(v));
     if (m_handle == nullptr || GXGetEnumValue(m_handle, key, &v) != GX_STATUS_SUCCESS)
@@ -400,21 +435,25 @@ bool GxDevice::getEnum(const char* key, int64_t* value, std::string* name, std::
 
 bool GxDevice::setInt(const char* key, int64_t value)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     return m_handle != nullptr && logged(GXSetIntValue(m_handle, key, value), "GXSetIntValue", key);
 }
 
 bool GxDevice::setFloat(const char* key, double value)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     return m_handle != nullptr && logged(GXSetFloatValue(m_handle, key, value), "GXSetFloatValue", key);
 }
 
 bool GxDevice::setEnum(const char* key, const char* name)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     return m_handle != nullptr && logged(GXSetEnumValueByString(m_handle, key, name), "GXSetEnumValueByString", key);
 }
 
 bool GxDevice::setBool(const char* key, bool value)
 {
+    std::lock_guard<std::mutex> lk(m_ioMtx);
     return m_handle != nullptr && logged(GXSetBoolValue(m_handle, key, value), "GXSetBoolValue", key);
 }
 

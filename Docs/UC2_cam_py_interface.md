@@ -674,7 +674,9 @@ rgba = img.to_rgba(640, channels=(0, 1, None))   # two channels as red/green
 - **Settings stay in the camera** until it loses power, also after `close()` and for other
   programs. So the first image after opening may come with an exposure set earlier.
 - **Unplugged.** The SDK reports a broken connection; the acquisition ends as with an unplugged
-  webcam (below). Plugged in again, it can be opened with a new `create_camera()`.
+  webcam (below). Daheng's SDK 2.4 for ARM does not report it: then the camera is asked when no
+  image came for 1 s, and the acquisition ends about 2 s after the cable was pulled. Plugged in
+  again, it can be opened with a new `create_camera()`.
 - **Pixel formats:** as for HikRobot; packed formats are switched to the unpacked equivalent.
 - **Model table.** `uc2_cam_py.daheng.MODELS` holds the pixel pitch of the MER2-502-79U3M POL
   (3.45 µm) and the MER2-1220-32U3M (1.85 µm), both from the data sheets. It is `None` for other
@@ -908,8 +910,10 @@ camera first).
 ## 11. Known limitations
 
 - **Daheng.**
-  - Tested with two USB3 cameras, the MER2-502-79U3M POL and the MER2-1220-32U3M, on x86-64. GigE
-    cameras, colour cameras and the Raspberry Pi are untested. The cable was pulled during a live view, not during a
+  - Tested with two USB3 cameras, the MER2-502-79U3M POL and the MER2-1220-32U3M, on x86-64, and
+    the first one on a Raspberry Pi 5, which needs the kernel with 4 KB pages for it. GigE cameras
+    and colour cameras are untested. Unplugging on the Pi has not been tried since the camera is
+    asked when no image comes. The cable was pulled during a live view, not during a
     recording to disk.
 - **ToupTek.** Not tried on a camera yet. Checked without one, with the real SDK: search, error
   messages, the data of the MTR3CMOS09000KMA from the SDK's model table, and the conversion of the

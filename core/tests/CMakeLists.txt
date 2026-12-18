@@ -27,6 +27,7 @@ set(HIK_TEST_SOURCES
     test_log.cpp
     test_camera_helpers.cpp
     test_framegaplog.cpp
+    test_stallwatch.cpp
     test_simcamera.cpp
     test_polar_mosaic.cpp
     test_ringbuffer.cpp

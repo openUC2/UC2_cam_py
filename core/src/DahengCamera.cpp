@@ -621,6 +621,7 @@ bool DahengCamera::applyRoi(const SensorRoi& roi)
 
 void DahengCamera::onFrame(const GxFrame& f)
 {
+    m_watch.frame();   // also an incomplete frame: the camera is there
     m_gaps.note(static_cast<uint32_t>(f.id), monotonicNs());
     if (!f.complete || f.width != m_rawWidth || f.height != m_rawHeight)
     {
@@ -637,13 +638,24 @@ void DahengCamera::onFrame(const GxFrame& f)
 
 void DahengCamera::onOffline()
 {
+    markLost("the connection broke (unplugged, or without power)");
+}
+
+void DahengCamera::onStalled()
+{
+    m_dev.markOffline();
+    markLost("the camera stopped answering (unplugged, or without power)");
+}
+
+void DahengCamera::markLost(const std::string& reason)
+{
     // The lock makes doStopStream() wait for this call, as reportDeviceLost() needs.
     std::lock_guard<std::mutex> lk(m_streamMtx);
     m_offline = true;
     if (m_streaming)
     {
         m_streaming = false;
-        reportDeviceLost("the connection broke (unplugged, or without power)");
+        reportDeviceLost(reason);
     }
 }
 
@@ -674,6 +686,17 @@ bool DahengCamera::doStartStream()
         m_streaming = false;
         return false;
     }
+    // A camera that cannot be asked would count as lost after the first quiet
+    // second, e.g. during a long exposure: then rely on the SDK alone.
+    if (m_dev.isAnswering())
+    {
+        m_watch.start([this] { return m_dev.isAnswering(); }, [this] { onStalled(); });
+    }
+    else
+    {
+        WARN("DahengCamera: the camera does not answer a register read - an unplugged camera is noticed only "
+             "if the SDK reports it");
+    }
     return true;
 }
 
@@ -683,12 +706,16 @@ void DahengCamera::doStopStream()
         std::lock_guard<std::mutex> lk(m_streamMtx);
         m_streaming = false;
     }
-    m_dev.stopStream();   // not under the lock: it waits for the SDK's threads
+    // Neither under the lock: the watch's thread may wait for it in markLost(),
+    // and stopStream() waits for the SDK's threads.
+    m_watch.stop();
+    m_dev.stopStream();
     m_gaps.logSummary();
 }
 
 void DahengCamera::doClose()
 {
+    m_watch.stop();   // after a loss its thread has ended, but is not joined yet
     m_dev.close();
 }
 
