@@ -55,6 +55,10 @@ od -An -tu4 --endian=big /proc/device-tree/chosen/power/max_current   # 5000
 
 ## 2. Pakete und uv
 
+**Kurzweg:** `tools/install_pycam.sh` erledigt §2 bis §4, die udev-Regeln, den USB-Speicher und die
+Python-Tests (§7) in einem Lauf (`--help` nennt die Optionen). Das Repository muss dafür schon da sein
+(§3, erste Zeilen). Die Schritte von Hand:
+
 ```bash
 sudo apt update
 sudo apt install build-essential cmake ninja-build git libx11-dev python3-dev libgomp1
@@ -79,25 +83,26 @@ uv --version
 git clone git@github.com:openUC2/UC2_cam_py.git
 cd UC2_cam_py
 git checkout main               # oder der zu prüfende Commit
-cp <Download-Ordner>/MVS-5.1.1_Linux_aarch64_20261016.zip External/hik/
-cp <Download-Ordner>/Galaxy_Linux-arm64_Gige-U3_2.4.2507.8231.zip External/daheng/
-cp <Download-Ordner>/toupcamsdk.20260908.zip External/touptek/
-uv run fetch_mvs
-uv run fetch_daheng
-uv run fetch_touptek
+uv run fetch_drivers            # lädt alle drei SDKs von openUC2 und entpackt sie
 ls External/hik/MVS/lib/aarch64/libMvCameraControl.so* External/daheng/Galaxy/aarch64/lib/armv8 \
    External/touptek/Toupcam/linux/arm64/glibc
 ```
 
-Jedes der drei SDKs ist optional. Wer nur HikRobot-Kameras hat, lässt die Zeilen von Daheng und
-ToupTek weg, und umgekehrt.
+**Woher die Pakete kommen:** aus Releases von openUC2, aufgeführt in
+[`External/drivers.toml`](../External/drivers.toml) mit Adresse und SHA-256. Eine andere Version vom
+Hersteller kommt von Hand nach `External/<Hersteller>/`, danach `uv run fetch_mvs`, `fetch_daheng` oder
+`fetch_touptek`; genommen wird die neueste. Die älteren Pakete im Release `imswitch-master` (MVS 3.0.1,
+Galaxy 1.5 für `armhf`) passen nicht: Ihnen fehlen Funktionen, die der Code braucht. Ein nach `/opt/MVS`
+installiertes MVS 3.0.1 stört nicht.
+
+Jedes der drei SDKs ist optional: `uv run fetch_drivers hik` holt nur das von HikRobot.
 
 - **Erwartet:**
-  - `fetch_mvs` meldet `MVS-…_Linux_aarch64_….zip -> External/hik/MVS (aarch64)`.
+  - `fetch_mvs` meldet `MVS-…_aarch64_….deb -> External/hik/MVS (aarch64)`.
   - Danach gibt es `External/hik/MVS/lib/aarch64/`.
-  - `fetch_daheng` meldet `Galaxy_Linux-arm64_….zip -> External/daheng/Galaxy/aarch64`. Danach liegen
+  - `fetch_daheng` meldet `Galaxy.Linux.ARM.SDK_2.4.2507.zip -> External/daheng/Galaxy/aarch64`. Danach liegen
     in `lib/armv8/` vier Dateien: `libgxiapi.so`, `liblog4cplus_gx.so`, `GxU3VTL.cti`, `GxGVTL.cti`.
-  - `fetch_touptek` meldet `Toupcam SDK 60.32549.20260908 (x86_64, aarch64)`. Danach liegt in
+  - `fetch_touptek` meldet `Toupcam SDK 60.32226.20260808 (x86_64, aarch64)`. Danach liegt in
     `linux/arm64/glibc/` die Datei `libtoupcam.so`.
 - **Hinweis zur Seitengröße:**
   - **MVS:** Die aarch64-Bibliotheken des SDK 5.1.1 sind auf 64 KiB ausgerichtet. Sie laden damit
@@ -107,7 +112,7 @@ ToupTek weg, und umgekehrt.
   - **Toupcam:** `libtoupcam.so` passt auch zu 16-KB-Seiten; am PC aus der Datei geprüft.
 - **Sonst:**
   - Meldet `fetch_mvs`, es gebe kein Paket: Der Dateiname muss unverändert
-    `MVS-<Version>_Linux_aarch64_<Datum>.zip` lauten ([External/hik/README.md](../External/hik/README.md)).
+    `MVS-<Version>_Linux_aarch64_<Datum>.zip` oder `MVS-<Version>_aarch64_<Datum>.deb` lauten ([External/hik/README.md](../External/hik/README.md)).
   - **Ohne SDK** weitermachen geht auch: Dann gibt es nur die simulierte Kamera und USB-Webcams, und §9 entfällt.
     Alles andere ist trotzdem aussagekräftig.
 

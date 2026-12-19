@@ -1,0 +1,45 @@
+# The camera SDK packages uc2_cam_py is built with: the one list that `uv run fetch_drivers`,
+# tools/install_pycam.sh and the GitHub workflow that builds the wheels use.
+#
+# The SDKs are the manufacturers' property and not in git; openUC2 hosts copies as release assets.
+# To update one: upload the package to a release, change its entry here (sha256sum <file>), and run
+# the workflow "wheels". A file is only used if its SHA-256 is the one given here.
+#
+#   vendor  folder in External/ it goes to: hik, daheng or touptek
+#   archs   what the package is for: aarch64 (Raspberry Pi, 64-bit), x86_64 (PC)
+
+[[package]]
+vendor = "hik"
+archs = ["aarch64"]
+version = "5.1.1"
+url = "https://github.com/openUC2/newswitch/releases/download/mvs-sdk-5.1.1/MVS-5.1.1_aarch64_20261016.deb"
+sha256 = "a2c89c84799a551748643c9c49f7574cd92633bec197a4f302043e2f51f27c4d"
+
+[[package]]
+vendor = "hik"
+archs = ["x86_64"]
+version = "5.1.1"
+url = "https://github.com/openUC2/newswitch/releases/download/mvs-sdk-5.1.1/MVS-5.1.1_x86_64_20261016.deb"
+sha256 = "d7b3fed09b9e231873a5beda2694c6f8db6e015beec018cc15108018d33013c7"
+
+# On a Raspberry Pi 5 this one needs the kernel with 4 KB pages (README, "Daheng cameras are not found").
+[[package]]
+vendor = "daheng"
+archs = ["aarch64"]
+version = "2.4.2507.8231"
+url = "https://github.com/openUC2/ImSwitchDockerInstall/releases/download/imswitch-master/Galaxy.Linux.ARM.SDK_2.4.2507.zip"
+sha256 = "0294a883ed4a7c5925c4a963e52c529026100fc0562468b2747d6a025783dad8"
+
+[[package]]
+vendor = "daheng"
+archs = ["x86_64"]
+version = "2.4.2503.9201"
+url = "https://github.com/openUC2/ImSwitchDockerInstall/releases/download/imswitch-master/Galaxy_Linux-x86_Gige-U3_32bits-64bits_2.4.2503.9201.zip"
+sha256 = "4bdd93272518a8f867eae47e420c1ede412349946af8be2d7a28c06faa2f39bd"
+
+[[package]]
+vendor = "touptek"
+archs = ["aarch64", "x86_64"]
+version = "60.32226.20260808"
+url = "https://github.com/openUC2/ImSwitchDockerInstall/releases/download/imswitch-master/toupcamsdk.20260808.zip"
+sha256 = "70f469b5a03f8fcd6216f0c1bf158bdf8731a76d63c9e5c1a43eecb543a61456"

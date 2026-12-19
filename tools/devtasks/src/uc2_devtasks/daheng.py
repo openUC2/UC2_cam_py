@@ -8,6 +8,9 @@ the runtime need go into ``External/daheng/Galaxy/<x86_64|aarch64>``, one comple
 architecture, because the packages are of different versions with different headers. The archives
 are third-party downloads, so every member passes tarfile's "data" filter (no absolute paths, no
 "..", no device files).
+
+A zip of another name, packed again or renamed, is taken if a folder in it has the package's name
+(openUC2 hosts ``Galaxy.Linux.ARM.SDK_2.4.2507.zip``, which holds ``Galaxy_Linux-arm64_Gige-U3_2.4.2507.8231/``).
 """
 
 from __future__ import annotations
@@ -31,7 +34,7 @@ RUNTIME = ("libgxiapi.so", "libgxlogutil.so", "liblog4cplus_gx.so", "GxU3VTL.cti
 REQUIRED = ("libgxiapi.so", "GxU3VTL.cti")
 #: Daheng's system setup scripts.
 SCRIPTS = ("set_usbfs_memory_size.sh", "SetSocketBufferSize.sh")
-PACKAGE = re.compile(r"Galaxy_Linux-(?P<arch>x86|arm64)_Gige-U3(?:_32bits-64bits)?_(?P<version>[\d.]+)\.zip")
+PACKAGE = re.compile(r"Galaxy_Linux-(?P<arch>x86|arm64)_Gige-U3(?:_32bits-64bits)?_(?P<version>\d+(?:\.\d+)+)")
 MARKER = b"__ARCHIVE_FOLLOWS__"
 #: The installer script in front of the archive is a few kB; give up looking for its end after this.
 MAX_SCRIPT_BYTES = 1 << 20
@@ -83,12 +86,26 @@ def _extract(package: Path, lib_dir: str, dest: Path) -> list[str]:
     return files
 
 
+def _identify(path: Path) -> re.Match[str] | None:
+    """Architecture and version of a package: from its name, else from the folder the installer is in."""
+    match = PACKAGE.fullmatch(path.stem)
+    if match is not None:
+        return match
+    try:
+        with zipfile.ZipFile(path) as zf:
+            installer = next((n for n in zf.namelist() if n.endswith("/Galaxy_camera.run")), "")
+    except (OSError, zipfile.BadZipFile) as e:
+        print(f"fetch_daheng: skipping {path.name}: {e}")
+        return None
+    return next((m for part in reversed(installer.split("/")) if (m := PACKAGE.fullmatch(part))), None)
+
+
 def _newest_packages(folder: Path) -> dict[str, tuple[Path, str]]:
     """Per architecture the newest package and its version."""
     best: dict[str, tuple[tuple[int, ...], Path, str]] = {}
     arch_of = {name: arch for arch, (name, _) in ARCHS.items()}
-    for path in folder.glob("Galaxy_Linux-*.zip"):
-        match = PACKAGE.fullmatch(path.name)
+    for path in sorted(folder.glob("Galaxy*.zip")):
+        match = _identify(path)
         if match is None:
             continue
         arch = arch_of[match["arch"]]
