@@ -179,10 +179,38 @@ sequenceDiagram
     Py->>RC: stop() / close()  → the camera process ends
 ```
 
+## Quick install
+
+**To use the package**, install the wheel of a [release](https://github.com/openUC2/UC2_cam_py/releases)
+(4.0.1 or newer). The drivers are inside, so it needs no SDK and no compiler, only Linux with glibc 2.36
+or newer (Debian 12, Raspberry Pi OS, Ubuntu 24.04), `libx11-6`, for Daheng `libgomp1`, and once per
+machine the [udev rule](#usb-cameras-udev-rules):
+
+```bash
+uv pip install https://github.com/openUC2/UC2_cam_py/releases/download/v<version>/uc2_cam_py-<version>-cp313-cp313-manylinux_2_36_aarch64.whl
+```
+
+**To work on it:** on Raspberry Pi OS, Debian or Ubuntu one script installs the drivers, builds the Python package and
+tests it. Run it as your normal user; it asks for the password where it needs root:
+
+```bash
+tools/install_pycam.sh                      # everything; run it again at any time
+tools/install_pycam.sh --vendors touptek    # only one vendor
+tools/install_pycam.sh --test-only          # only the tests, e.g. after plugging in a camera
+```
+
+It downloads the drivers of HikRobot, Daheng and ToupTek from openUC2
+([`External/drivers.toml`](External/drivers.toml)). If another program is using a camera, e.g. ImSwitch, the script
+installs everything, but leaves the camera alone and skips the camera tests. All options:
+`tools/install_pycam.sh --help`. The sections below describe the same steps by hand.
+
 ## Requirements
 
+The camera SDKs: `uv run fetch_drivers` downloads and unpacks all three for this computer, or only those
+named (`uv run fetch_drivers touptek`). By hand, or for another version:
+
 - **The HikRobot MVS SDK — optional, no installation needed.** Put HikRobot's Linux packages
-  (`MVS-<version>_Linux_<arch>_<date>.zip`, x86_64 and/or aarch64) into `External/hik/`
+  (`MVS-<version>_Linux_<arch>_<date>.zip`, or the `.deb` in it; x86_64 and/or aarch64) into `External/hik/`
   and run `uv run fetch_mvs` once; see [External/hik/README.md](External/hik/README.md).
   **Without it** everything still builds - CMake warns - but without HikRobot support: only
   the `"Simulated"` camera and USB webcams (`"V4L2"`) are available, importing `uc2_cam_py`
@@ -638,7 +666,10 @@ A build picks up a changed `VERSION` by itself (CMake re-configures, uv rebuilds
 2. Add a section to [`CHANGELOG.md`](CHANGELOG.md) (move the "Unreleased" entries there).
 3. `uv pip install -e . --no-build-isolation`, then `uv run all_tests` and
    `uv run py_versions`.
-4. Commit, then tag the commit: `git tag -a vX.Y.Z -m "uc2_cam_py X.Y.Z"`.
+4. Commit, then tag the commit: `git tag -a vX.Y.Z -m "uc2_cam_py X.Y.Z"`, and push both. The workflow
+   [`wheels`](.github/workflows/wheels.yml) builds the wheels with the drivers for ARM and x86_64, tests
+   them and publishes them as release `vX.Y.Z`. The same on your own machine: `tools/wheels.sh build` and
+   `tools/wheels.sh test` (Docker).
 
 ## Debugging the C++ code from VS Code
 

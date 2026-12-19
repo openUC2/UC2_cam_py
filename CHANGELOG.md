@@ -4,6 +4,32 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/) (see "Versioning" in the README).
 
+## [Unreleased]
+
+## [4.0.1] - 2026-12-19
+
+### Added
+
+- **Ready-built wheels** for 64-bit ARM and x86_64, Python 3.12 and 3.13, with the drivers of HikRobot,
+  Daheng and ToupTek inside: attached to each GitHub release from this one on. They need neither an SDK
+  nor a compiler (README, "Quick install"). GitHub Actions build and test them (`wheels.yml`);
+  `tools/wheels.sh` does the same on your own machine.
+- **`uv run fetch_drivers`** downloads the SDKs of all three vendors from openUC2 and unpacks them.
+  `External/drivers.toml` lists them with their SHA-256.
+- **`tools/install_pycam.sh`** installs the camera drivers, builds the Python package and tests it, in
+  one go. It leaves a camera alone that another program is using.
+- `fetch_mvs` also takes HikRobot's `.deb`, `fetch_daheng` a zip that was renamed or packed again.
+
+### Fixed
+
+- **ToupTek:** opening a camera that another program has now fails with "in use by another program?".
+  Until now it seemed to open, without a serial number, and failed only when started: the SDK hands out
+  a handle all the same.
+- What a vendor's SDK prints no longer ends up in the standard output of your program, but in its
+  stderr. HikRobot's, for one, prints `XOpenDisplay Fail` on a computer without a display.
+- The tests no longer fail on a kernel with 16 KB pages because of Daheng's library for ARM, nor on a
+  system with its own `libtoupcam.so`.
+
 ## [4.0.0] - 2026-12-18
 
 **Breaks existing programs** that use one of the functions in the table. Only the processes of
