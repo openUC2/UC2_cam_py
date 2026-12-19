@@ -16,6 +16,7 @@ in both, only with a connected camera (marked ``hardware``, the webcam also
 from __future__ import annotations
 
 import os
+import platform
 import threading
 import time
 from collections.abc import Iterator
@@ -30,6 +31,11 @@ from uc2_cam_py._preview import display_available
 #: Small, fast simulated camera used by most tests.
 SIM_OPTIONS = dict(sensor_width=400, sensor_height=200, frame_rate=100.0)
 BUFFER = 8
+
+#: Daheng's libraries for ARM are linked for memory pages of 4 KB. The kernel of a
+#: Raspberry Pi 5 uses 16 KB by default, where no process can load them
+#: (Docs/ARM_Checkliste.md).
+DAHENG_LOADS = platform.machine() != "aarch64" or os.sysconf("SC_PAGE_SIZE") == 4096
 
 
 class RecordingLogger:

@@ -64,6 +64,14 @@ std::string firstLine(const std::string& path)
     return line;
 }
 
+/// Whether the camera itself can be read: a model need not have all of these, but one of them.
+bool answers(HToupcam h)
+{
+    char serial[32] = "", firmware[16] = "", hardware[16] = "";
+    return SUCCEEDED(Toupcam_get_SerialNumber(h, serial)) || SUCCEEDED(Toupcam_get_FwVersion(h, firmware))
+           || SUCCEEDED(Toupcam_get_HwVersion(h, hardware));
+}
+
 bool logged(HRESULT hr, const char* call, const char* what)
 {
     if (SUCCEEDED(hr))
@@ -220,6 +228,16 @@ bool ToupcamDevice::open(const std::string& camId, std::string& error)
     if (m_handle == nullptr)
     {
         error = "Toupcam_Open failed";   // the SDK tells no reason
+        return false;
+    }
+    if (!answers(handleOf(m_handle)))
+    {
+        // While another process has the camera, the SDK (60.32226, on Linux) opens it all the same:
+        // the handle knows the model, but nothing that has to be read from the camera, and starting
+        // the stream fails with "busy". The other process is not disturbed.
+        Toupcam_Close(handleOf(m_handle));
+        m_handle = nullptr;
+        error = "it does not answer";
         return false;
     }
     return true;

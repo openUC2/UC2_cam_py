@@ -87,7 +87,7 @@ public:
     /// (no udev rule), as a message; "" if there are none.
     static std::string usbAccessProblem();
 
-    /// Open a camera.
+    /// Open a camera. Fails if another process has it.
     /// @param camId the id of ToupcamFound, or "sn:<serial number>"
     /// @param error [out] why it failed
     bool open(const std::string& camId, std::string& error);
