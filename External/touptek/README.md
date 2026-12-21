@@ -16,6 +16,9 @@ unpacked `toupcamsdk` package.
 
 ## Setting it up
 
+**`uv run fetch_drivers touptek`** downloads the package openUC2 hosts ([`drivers.toml`](../drivers.toml))
+and unpacks it. By hand, or for another version:
+
 1. Download the Toupcam SDK from ToupTek and put the zip here, unchanged, e.g.
 
    ```
@@ -57,4 +60,5 @@ A [udev rule](../../README.md#usb-cameras-udev-rules) so that a normal user may 
   The latter follows from the layout of the file.
 - The SDK tells the serial number of a camera only once it is open, so `list_cameras()` leaves it empty.
 
-Do not publish wheels that contain this library before clarifying ToupTek's licence terms.
+The wheels of the GitHub releases contain this library. ToupTek's licence terms for that are still to be
+clarified (decision of 2026-12-19: public for now).

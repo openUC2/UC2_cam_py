@@ -24,9 +24,12 @@ import pytest
 import uc2_cam_py
 from uc2_cam_py import _hik, _process, _sdk_env, daheng, exporter
 
-from conftest import daheng_cameras, wait_for_frames
+from conftest import DAHENG_LOADS, daheng_cameras, wait_for_frames
 
 needs_daheng = pytest.mark.skipif(not _hik.HAVE_DAHENG, reason="built without the Galaxy SDK")
+runs_daheng = pytest.mark.skipif(not _hik.HAVE_DAHENG or not DAHENG_LOADS,
+                                 reason="built without the Galaxy SDK" if not _hik.HAVE_DAHENG else
+                                 "Daheng's libraries for ARM need a kernel with 4 KB memory pages")
 
 
 @pytest.fixture
@@ -119,7 +122,7 @@ def test_a_build_without_the_sdk_mentions_it_at_info_level_only() -> None:
 
 # ------------------------------------------------------------------ where the SDK is loaded
 
-@needs_daheng
+@runs_daheng
 def test_the_camera_process_reports_the_version_of_the_package() -> None:
     assert _hik.DAHENG_MISSING_REASON == ""
     out = subprocess.run([_process.worker_path("Daheng"), "--version"], capture_output=True, text=True,
@@ -127,7 +130,7 @@ def test_the_camera_process_reports_the_version_of_the_package() -> None:
     assert out.stdout.strip() == f"uc2_cam_worker_daheng {uc2_cam_py.__version__}"
 
 
-@needs_daheng
+@runs_daheng
 @pytest.mark.parametrize("library_path", ["", "/usr/lib:/opt/Galaxy/lib/x86_64"])
 def test_the_sdk_comes_from_the_package(library_path: str) -> None:
     """Daheng's installer copies its libraries into /usr/lib; the copy in uc2_cam_py/_daheng wins."""
@@ -138,7 +141,7 @@ def test_the_sdk_comes_from_the_package(library_path: str) -> None:
     assert Path(out.stdout.strip()).resolve() == root.resolve()
 
 
-@needs_daheng
+@runs_daheng
 def test_every_program_loads_only_the_sdk_of_its_own_vendor() -> None:
     sdk_files = {"Daheng": ("gxiapi", "/_daheng/"), "HikRobot": ("MvCameraControl", "/_mvs/")}
     for vendor in ["Simulated", "Daheng", *(["HikRobot"] if _hik.HAVE_MVS else [])]:
@@ -150,7 +153,7 @@ def test_every_program_loads_only_the_sdk_of_its_own_vendor() -> None:
             assert any(mark in out.stdout for mark in marks) == (owner == vendor), (vendor, owner)
 
 
-@needs_daheng
+@runs_daheng
 def test_a_search_prints_nothing_and_loads_nothing_here() -> None:
     out = run_python("""
         import uc2_cam_py

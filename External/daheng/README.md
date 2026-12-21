@@ -16,6 +16,9 @@ then names a folder with `inc/` and `lib/x86_64` (on a Raspberry Pi `lib/armv8`)
 
 ## Setting it up
 
+**`uv run fetch_drivers daheng`** downloads the package openUC2 hosts ([`drivers.toml`](../drivers.toml))
+and unpacks it. By hand, or for another version:
+
 1. Download the Linux packages from Daheng and put the zips here, unchanged, e.g.
 
    ```
@@ -24,6 +27,9 @@ then names a folder with `inc/` and `lib/x86_64` (on a Raspberry Pi `lib/armv8`)
    ```
 
    One package is enough for a computer of that architecture.
+
+   A zip of another name is taken if the folder in it has such a name. The `armhf` package with SDK 1.5 in
+   the `imswitch-master` release of ImSwitchDockerInstall is too old: it lacks functions the code needs.
 
 2. Run `uv run fetch_daheng` in the project root. It does **not** run Daheng's installer
    (`Galaxy_camera.run`, which needs root and copies libraries into `/usr/lib`), but reads the
@@ -65,4 +71,5 @@ the GRUB configuration: read it before running it with `sudo`.
 - The ARM package 2.4 does not load on a kernel with 16 KB pages, the default of the Raspberry Pi 5:
   see point 4 in the [main README](../../README.md#daheng-cameras-are-not-found).
 
-Do not publish wheels that contain these libraries before clarifying Daheng's licence terms.
+The wheels of the GitHub releases contain these libraries. Daheng's licence terms for that are still to
+be clarified (decision of 2026-12-19: public for now).

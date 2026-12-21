@@ -6,6 +6,7 @@
 #include "DahengCamera.h"
 #include "GxDevice.h"
 #include "RemoteCamera.h"
+#include "test_galaxy_sdk.h"
 
 #include <filesystem>
 #include <stdexcept>
@@ -48,6 +49,8 @@ TEST_CASE("the options of a Daheng camera are read from text", "[daheng]")
 
 TEST_CASE("the Galaxy SDK initialises and ends any number of times", "[daheng][sdk]")
 {
+    testgx::startSdkOrSkip();
+    hik::GxSdk::shutdown();
     for (int i = 0; i < 2; ++i)
     {
         REQUIRE(hik::GxSdk::init());
@@ -60,6 +63,7 @@ TEST_CASE("the Galaxy SDK initialises and ends any number of times", "[daheng][s
 
 TEST_CASE("the camera process finds the same Daheng cameras as the SDK in this process", "[worker][daheng][sdk]")
 {
+    testgx::startSdkOrSkip();
     const std::vector<hik::DeviceSummary> found = RemoteCamera::listDevices(kWorker, "Daheng");
     const std::vector<hik::DeviceSummary> here  = DahengCamera::find();
     hik::GxSdk::shutdown();

@@ -16,12 +16,18 @@ SDK?" in the [FAQ of the main README](../../README.md#how-do-i-set-the-path-of-t
 
 ## Setting it up
 
+**`uv run fetch_drivers hik`** downloads the package openUC2 hosts ([`drivers.toml`](../drivers.toml)) and
+unpacks it. By hand, or for another version:
+
 1. Download the Linux packages from HikRobot and put the zips here, unchanged, e.g.
 
    ```
    External/hik/MVS-5.1.1_Linux_x86_64_20261016.zip
    External/hik/MVS-5.1.1_Linux_aarch64_20261016.zip
    ```
+
+   The `.deb` in such a zip will do, too. The `MVS-3.0.1_<arch>_20241128.deb` in the `imswitch-master` release of ImSwitchDockerInstall (also
+   what os-rpi installs into `/opt/MVS`) is too old: it lacks `MV_CC_RegisterImageCallBackEx2`.
 
 2. Run `uv run fetch_mvs` in the project root. It extracts only what the build and the
    runtime need into `External/hik/MVS/`:
@@ -53,4 +59,5 @@ The SDK files cannot configure the operating system. HikRobot's scripts for that
 
 The Windows package (`MVS_Win_STD_*.zip`) can live here too; it is not used yet.
 
-Do not publish wheels that contain these libraries before clarifying HikRobot's licence terms.
+The wheels of the GitHub releases contain these libraries. HikRobot's licence terms for that are still to
+be clarified (decision of 2026-12-19: public for now).

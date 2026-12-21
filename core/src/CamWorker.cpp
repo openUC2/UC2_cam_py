@@ -897,6 +897,10 @@ int cameraWorkerMain(int argc, char** argv, const WorkerVendor* sdk)
                              "this program is started by uc2_cam_py, not by hand\n", self.c_str(), fd);
         return 2;
     }
+    // Standard output belongs to the application: what it prints may be read by
+    // another program. The SDKs print there as well (HikRobot's libMVRender, for
+    // one, without an X display), so in this process it leads to stderr.
+    ::dup2(STDERR_FILENO, STDOUT_FILENO);
     return runCameraWorker(fd, sdk);
 }
 

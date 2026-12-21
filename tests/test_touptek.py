@@ -9,6 +9,7 @@ Here is what is special about this one.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ import pytest
 import uc2_cam_py
 from uc2_cam_py import _hik, _process, _sdk_env, touptek
 
-from conftest import touptek_cameras, wait_for_frames
+from conftest import DAHENG_LOADS, touptek_cameras, wait_for_frames
 
 needs_touptek = pytest.mark.skipif(not _hik.HAVE_TOUPTEK, reason="built without the Toupcam SDK")
 
@@ -161,7 +162,7 @@ def test_the_sdk_comes_from_the_package(tmp_path) -> None:
 def test_every_program_loads_only_the_sdk_of_its_own_vendor() -> None:
     sdk_files = {"ToupTek": ("libtoupcam", "/_touptek/"), "Daheng": ("gxiapi", "/_daheng/"),
                  "HikRobot": ("MvCameraControl", "/_mvs/")}
-    for vendor in ["Simulated", "ToupTek", *(["Daheng"] if _hik.HAVE_DAHENG else []),
+    for vendor in ["Simulated", "ToupTek", *(["Daheng"] if _hik.HAVE_DAHENG and DAHENG_LOADS else []),
                    *(["HikRobot"] if _hik.HAVE_MVS else [])]:
         # Makes the dynamic linker print what it would load, as ldd does.
         out = subprocess.run([_process.worker_path(vendor)], capture_output=True, text=True, check=True, timeout=10,
@@ -171,15 +172,31 @@ def test_every_program_loads_only_the_sdk_of_its_own_vendor() -> None:
             assert any(mark in out.stdout for mark in marks) == (owner == vendor), (vendor, owner)
 
 
+def system_has_the_sdk() -> bool:
+    """Whether the dynamic linker finds a libtoupcam.so by itself, as on openUC2 OS (installed for ImSwitch)."""
+    try:
+        ctypes.CDLL("libtoupcam.so")
+    except OSError:
+        return False
+    return True
+
+
 @needs_touptek
-def test_a_missing_sdk_only_affects_touptek(tmp_path) -> None:
-    """The package without its SDK copy: everything else works, the search for ToupTek cameras warns."""
+@pytest.mark.parametrize("sdk", ["missing", "damaged"])
+def test_a_missing_sdk_only_affects_touptek(tmp_path, sdk) -> None:
+    """The package without a usable SDK copy: everything else works, the search for ToupTek cameras warns."""
+    if sdk == "missing" and system_has_the_sdk():
+        pytest.skip("this system has a libtoupcam.so of its own, which then stands in")
     package = tmp_path / "uc2_cam_py"
     package.mkdir()
     for source in Path(uc2_cam_py.__file__).parent.glob("*.py"):
         shutil.copy2(source, package)
     for binary in (Path(_hik.__file__), _process.worker_path("Simulated"), _process.worker_path("ToupTek")):
         shutil.copy2(binary, package)
+    if sdk == "damaged":
+        for folder in ("linux/x64", "linux/arm64/glibc"):
+            (package / "_touptek" / folder).mkdir(parents=True)
+            (package / "_touptek" / folder / "libtoupcam.so").write_bytes(b"")
     out = run_python(f"""
         import sys
         sys.meta_path[:] = [f for f in sys.meta_path if "ScikitBuild" not in type(f).__name__]
