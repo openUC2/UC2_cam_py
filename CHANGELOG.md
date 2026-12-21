@@ -28,7 +28,8 @@ All notable changes to `uc2_cam_py` are recorded here. The format follows
 - What a vendor's SDK prints no longer ends up in the standard output of your program, but in its
   stderr. HikRobot's, for one, prints `XOpenDisplay Fail` on a computer without a display.
 - The tests no longer fail on a kernel with 16 KB pages because of Daheng's library for ARM, nor on a
-  system with its own `libtoupcam.so`.
+  system with its own `libtoupcam.so`. The C++ tests that start Daheng's SDK are skipped on a machine
+  without a USB bus, such as the virtual machines of GitHub Actions, where it cannot start.
 
 ## [4.0.0] - 2026-12-18
 

@@ -7,6 +7,7 @@
 #include "DahengCamera.h"
 #include "GxDevice.h"
 #include "PolarMosaic.h"
+#include "test_galaxy_sdk.h"
 
 #include <algorithm>
 #include <chrono>
@@ -23,9 +24,10 @@ using hik::DahengCamera;
 
 namespace {
 
-/// Ends the SDK when the test is over, after its cameras.
+/// Starts the SDK (SKIPs where it cannot), and ends it when the test is over, after its cameras.
 struct Sdk
 {
+    Sdk() { testgx::startSdkOrSkip(); }
     ~Sdk() { hik::GxSdk::shutdown(); }
 };
 
